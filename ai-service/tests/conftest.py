@@ -43,6 +43,8 @@ class _Win32CleanExitPlugin:
             sys.stdout.flush()
             sys.stderr.flush()
             kernel32 = ctypes.windll.kernel32
+            kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+            kernel32.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
             kernel32.TerminateProcess(kernel32.GetCurrentProcess(), self.exitstatus)
 
 
