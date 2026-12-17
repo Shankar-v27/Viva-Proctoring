@@ -154,7 +154,7 @@ class BackendIntegrationHardeningTest {
         assertEquals(expectedBase64, captor.getValue().getReferenceImageBase64());
         assertEquals(studentId, captor.getValue().getCandidateId());
 
-        List<Evidence> savedEvidence = evidenceRepository.findBySessionId(session.getSessionId());
+        List<Evidence> savedEvidence = evidenceRepository.findBySessionIdOrderByTimestampAsc(session.getSessionId());
         assertFalse(savedEvidence.isEmpty());
         assertFalse(savedEvidence.get(0).getFileName().contains(".."));
         assertTrue(savedEvidence.get(0).getFileName().endsWith(".png"));

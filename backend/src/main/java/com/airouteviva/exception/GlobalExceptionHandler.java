@@ -9,6 +9,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -72,6 +73,15 @@ public class GlobalExceptionHandler {
         log.warn("Request failed ({}) on {}: {}", ex.getStatusCode().value(), request.getRequestURI(), message);
         return ResponseEntity.status(ex.getStatusCode())
                 .body(new ErrorResponse(ex.getStatusCode().value(), statusName, message, request.getRequestURI()));
+    }
+
+    @ExceptionHandler(RestClientResponseException.class)
+    public ResponseEntity<ErrorResponse> handleRestClientResponse(RestClientResponseException ex, HttpServletRequest request) {
+        HttpStatus resolved = HttpStatus.resolve(ex.getStatusCode().value());
+        String statusName = resolved != null ? resolved.name() : ex.getStatusCode().toString();
+        log.warn("Downstream AI service returned {} on {}: {}", ex.getStatusCode().value(), request.getRequestURI(), ex.getMessage());
+        return ResponseEntity.status(ex.getStatusCode())
+                .body(new ErrorResponse(ex.getStatusCode().value(), statusName, ex.getResponseBodyAsString(), request.getRequestURI()));
     }
 
     @ExceptionHandler(GoRouterUnavailableException.class)

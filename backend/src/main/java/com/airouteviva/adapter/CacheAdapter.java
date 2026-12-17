@@ -29,7 +29,15 @@ public class CacheAdapter implements ExecutionAdapter {
         result.put("latencyMs", 1.5);
         result.put("summary", "Retrieved directly from Go in-process deterministic LRU cache");
         if (payload instanceof Map<?, ?> map && map.get("cachedOutput") != null) {
-            result.put("cachedOutput", map.get("cachedOutput"));
+            Object cachedOutput = map.get("cachedOutput");
+            result.put("cachedOutput", cachedOutput);
+            if (cachedOutput instanceof Map<?, ?> inner) {
+                inner.forEach((k, v) -> {
+                    if (k != null && v != null) {
+                        result.putIfAbsent(String.valueOf(k), v);
+                    }
+                });
+            }
         }
         return result;
     }
