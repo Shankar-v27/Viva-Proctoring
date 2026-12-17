@@ -1,0 +1,223 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MotionConfig } from 'framer-motion';
+import { ToastProvider } from '@/hooks/useToast';
+import { ThemeProvider } from '@/hooks/useTheme';
+import { PathBadge } from '@/components/routing/PathBadge';
+import { DashboardPage } from '@/features/dashboard/DashboardPage';
+import { LiveExamPage } from '@/features/examination/LiveExamPage';
+import { RoutingPage } from '@/features/routing/RoutingPage';
+import * as endpoints from '@/lib/api/endpoints';
+import * as wsProvider from '@/lib/websocket/VivaSocketProvider';
+import { extractErrorMessage } from '@/lib/api/client';
+import { AxiosError, AxiosHeaders } from 'axios';
+
+vi.mock('@/lib/websocket/VivaSocketProvider', async () => {
+  const actual = await vi.importActual<typeof wsProvider>('@/lib/websocket/VivaSocketProvider');
+  return {
+    ...actual,
+    useVivaSocket: () => ({
+      status: 'CONNECTED' as const,
+      events: [
+        {
+          eventType: 'ROUTING_DECISION' as const,
+          timestamp: '2026-12-17T12:00:00Z',
+          sessionId: 'SES-TEST-01',
+          requestId: 'REQ-100',
+          payload: { selectedPath: 'LIGHTWEIGHT_LOCAL' },
+        },
+      ],
+      latestResourceUpdate: null,
+      lastError: null,
+      reconnect: vi.fn(),
+      clearEvents: vi.fn(),
+      subscribeToSession: () => () => {},
+    }),
+  };
+});
+
+function renderWithProviders(ui: React.ReactNode, initialPath = '/') {
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <MotionConfig reducedMotion="always">
+      <ThemeProvider>
+        <QueryClientProvider client={qc}>
+          <ToastProvider>
+            <MemoryRouter initialEntries={[initialPath]}>{ui}</MemoryRouter>
+          </ToastProvider>
+        </QueryClientProvider>
+      </ThemeProvider>
+    </MotionConfig>
+  );
+}
+
+describe('AI-ROUTE VIVA Frontend Suite', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+  });
+
+  it('renders all five routing path badges accurately', () => {
+    render(
+      <div>
+        <PathBadge path="HIGHER_CAPABILITY_LOCAL" />
+        <PathBadge path="LIGHTWEIGHT_LOCAL" />
+        <PathBadge path="CACHE" />
+        <PathBadge path="SIMULATED_CLOUD" />
+        <PathBadge path="OFFLINE_FALLBACK" />
+      </div>
+    );
+    expect(screen.getByText('Higher Capability Local')).toBeInTheDocument();
+    expect(screen.getByText('Lightweight Local')).toBeInTheDocument();
+    expect(screen.getByText('LRU Cache Hit')).toBeInTheDocument();
+    expect(screen.getByText('Simulated Cloud')).toBeInTheDocument();
+    expect(screen.getByText('Offline Fallback')).toBeInTheDocument();
+  });
+
+  it('normalizes Spring Boot Axios error payloads without fabricating success', () => {
+    const headers = new AxiosHeaders();
+    const axErr = new AxiosError(
+      'Service Unavailable',
+      'ERR_BAD_RESPONSE',
+      { headers },
+      {},
+      {
+        status: 503,
+        statusText: 'Service Unavailable',
+        headers,
+        config: { headers },
+        data: { status: 503, error: 'SERVICE_UNAVAILABLE', message: 'ONNX model unavailable' },
+      }
+    );
+    const parsed = extractErrorMessage(axErr);
+    expect(parsed.status).toBe(503);
+    expect(parsed.code).toBe('SERVICE_UNAVAILABLE');
+    expect(parsed.message).toBe('ONNX model unavailable');
+  });
+
+  it('displays honest unavailable state on Dashboard when Spring Boot is offline', async () => {
+    vi.spyOn(endpoints, 'checkSpringBootHealth').mockResolvedValue(false);
+    vi.spyOn(endpoints, 'getStudents').mockRejectedValue(new Error('Network Error'));
+    vi.spyOn(endpoints, 'getCurrentResources').mockRejectedValue(new Error('Go offline'));
+    vi.spyOn(endpoints, 'getLiveRoutingMetrics').mockRejectedValue(new Error('Go offline'));
+    vi.spyOn(endpoints, 'fetchPythonInfo').mockResolvedValue(null);
+    vi.spyOn(endpoints, 'getLiveRoutingHistory').mockRejectedValue(new Error('Go offline'));
+
+    renderWithProviders(<DashboardPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Spring Boot Control Plane \(:8080\) unreachable/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText('ROUTING_DECISION')).toBeInTheDocument();
+  });
+
+  it('handles camera permission denial and submits real text answer cleanly in LiveExamPage', async () => {
+    vi.spyOn(endpoints, 'getSession').mockResolvedValue({
+      sessionId: 'SES-LIVE-1',
+      studentId: 'STU-1',
+      topic: 'Operating Systems',
+      status: 'ACTIVE',
+      startedAt: new Date().toISOString(),
+      endedAt: null,
+      createdAt: new Date().toISOString(),
+      questions: [
+        {
+          questionId: 'Q-1',
+          sessionId: 'SES-LIVE-1',
+          questionText: 'What is thrashing in virtual memory?',
+          orderNumber: 1,
+          questionType: 'THEORY',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+    vi.spyOn(endpoints, 'getSessionAnswers').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'getSessionProctoringEvents').mockResolvedValue([]);
+    const submitSpy = vi.spyOn(endpoints, 'submitTextAnswer').mockResolvedValue({
+      answerId: 'ANS-1',
+      questionId: 'Q-1',
+      transcript: 'Excessive paging activity.',
+      durationMs: 2500,
+      submittedAt: new Date().toISOString(),
+      semanticScore: 84.5,
+      evaluation: 'CORRECT',
+      evaluationRoutingPath: 'HIGHER_CAPABILITY_LOCAL',
+    });
+
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockRejectedValue(new Error('Permission denied by browser')),
+      },
+    });
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/exam/:sessionId" element={<LiveExamPage />} />
+      </Routes>,
+      '/exam/SES-LIVE-1'
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('What is thrashing in virtual memory?')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Enable Camera'));
+    await waitFor(() => {
+      expect(screen.getByText('Permission denied by browser')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Written Answer'));
+    const textarea = screen.getByPlaceholderText('Type candidate viva response...');
+    fireEvent.change(textarea, { target: { value: 'Excessive paging activity.' } });
+    fireEvent.click(screen.getByText('Submit Answer'));
+
+    await waitFor(() => {
+      expect(submitSpy).toHaveBeenCalledWith(
+        'SES-LIVE-1',
+        expect.objectContaining({ questionId: 'Q-1', transcript: 'Excessive paging activity.' })
+      );
+      expect(screen.getByText(/Score: 84\.5/i)).toBeInTheDocument();
+    });
+  });
+
+  it('visualizes actual Go Router decision pipeline in RoutingPage', async () => {
+    vi.spyOn(endpoints, 'getCurrentResources').mockResolvedValue({
+      cpuUsage: 22.5,
+      ramUsage: 48.0,
+      ramAvailableMb: 4100,
+      gpuAvailable: false,
+      networkStatus: 'GOOD',
+      latencyMs: 14,
+    });
+    vi.spyOn(endpoints, 'getLiveRoutingHistory').mockResolvedValue({
+      total: 1,
+      history: [
+        {
+          requestId: 'REQ-RT-9',
+          selectedPath: 'LIGHTWEIGHT_LOCAL',
+          reasoning: 'Host selected LIGHTWEIGHT_LOCAL under RAM constraint',
+          latencyMs: 65,
+          estimatedCost: 0,
+          feasiblePaths: ['LIGHTWEIGHT_LOCAL', 'OFFLINE_FALLBACK'],
+          infeasiblePaths: { HIGHER_CAPABILITY_LOCAL: 'RAM < 2048 MB' },
+          scores: { LIGHTWEIGHT_LOCAL: 0.91 },
+          cacheHit: false,
+          timestamp: new Date().toISOString(),
+        },
+      ],
+    });
+
+    renderWithProviders(<RoutingPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Host selected LIGHTWEIGHT_LOCAL under RAM constraint')).toBeInTheDocument();
+      expect(screen.getByText('RAM < 2048 MB')).toBeInTheDocument();
+      expect(screen.getByText('Score: 0.910')).toBeInTheDocument();
+    });
+  });
+});

@@ -1,0 +1,281 @@
+import React from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { useForm, useFieldArray } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus, Trash2, UserPlus, X } from 'lucide-react';
+import { createSession, createStudent, getStudents } from '@/lib/api/endpoints';
+import { registerKnownSessionId } from '@/lib/sessionRegistry';
+import { useToast } from '@/hooks/useToast';
+import { extractErrorMessage } from '@/lib/api/client';
+
+const sessionSchema = z.object({
+  studentId: z.string().min(2, 'Select or enter a student ID'),
+  newStudentName: z.string().optional(),
+  topic: z.string().min(3, 'Examination topic is required'),
+  questions: z
+    .array(
+      z.object({
+        questionText: z.string().min(5, 'Question text is required'),
+        questionType: z.enum(['STANDARD', 'THEORY', 'CODE']),
+        referenceAnswer: z.string().optional(),
+      })
+    )
+    .min(1, 'Include at least one question'),
+});
+
+type FormValues = z.infer<typeof sessionSchema>;
+
+export const CreateSessionModal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  onCreated?: (sessionId: string) => void;
+}> = ({ open, onClose, onCreated }) => {
+  const queryClient = useQueryClient();
+  const { pushToast } = useToast();
+
+  const studentsQuery = useQuery({
+    queryKey: ['students'],
+    queryFn: getStudents,
+    enabled: open,
+    retry: false,
+  });
+
+  const [registerInline, setRegisterInline] = React.useState(false);
+
+  const {
+    register,
+    control,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<FormValues>({
+    resolver: zodResolver(sessionSchema),
+    defaultValues: {
+      studentId: '',
+      newStudentName: '',
+      topic: 'Operating Systems',
+      questions: [
+        {
+          questionText: 'Explain how virtual memory and page tables translate virtual addresses.',
+          questionType: 'THEORY',
+          referenceAnswer:
+            'Virtual memory maps virtual pages to physical RAM frames using page tables managed by the OS and MMU.',
+        },
+      ],
+    },
+  });
+
+  const { fields, append, remove } = useFieldArray({ control, name: 'questions' });
+
+  const mutation = useMutation({
+    mutationFn: async (values: FormValues) => {
+      if (registerInline) {
+        if (!values.newStudentName || values.newStudentName.trim().length < 2) {
+          throw new Error('Candidate full name is required when registering a new student');
+        }
+        await createStudent({
+          studentId: values.studentId.trim(),
+          name: values.newStudentName.trim(),
+        });
+      }
+
+      const session = await createSession({
+        studentId: values.studentId.trim(),
+        topic: values.topic.trim(),
+        questions: values.questions.map((q, idx) => ({
+          questionText: q.questionText.trim(),
+          orderNumber: idx + 1,
+          questionType: q.questionType,
+          referenceAnswer: q.referenceAnswer?.trim() || undefined,
+        })),
+      });
+      return session;
+    },
+    onSuccess: (session) => {
+      registerKnownSessionId(session.sessionId);
+      queryClient.invalidateQueries({ queryKey: ['students'] });
+      queryClient.invalidateQueries({ queryKey: ['sessions', 'known'] });
+      pushToast({
+        title: 'Viva session created',
+        description: `${session.sessionId} initialized for ${session.studentId}`,
+        variant: 'success',
+      });
+      reset();
+      onClose();
+      onCreated?.(session.sessionId);
+    },
+    onError: (err) => {
+      const parsed = extractErrorMessage(err);
+      pushToast({ title: 'Could not create session', description: parsed.message, variant: 'error' });
+    },
+  });
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={onClose}
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.97, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.97, y: 8 }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl max-h-[88vh] overflow-y-auto rounded-2xl border border-border bg-surface p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between pb-4 border-b border-border">
+              <div>
+                <h2 className="text-base font-semibold text-ink">Create Viva Examination Session</h2>
+                <p className="text-xs text-muted mt-0.5">
+                  Persists student & question set directly in Spring Boot + PostgreSQL
+                </p>
+              </div>
+              <button type="button" onClick={onClose} className="p-1.5 text-muted hover:text-ink">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit((vals) => mutation.mutate(vals))} className="mt-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-ink">Candidate Selection</span>
+                <button
+                  type="button"
+                  onClick={() => setRegisterInline((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs text-cyan-300 hover:underline"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  {registerInline ? 'Select existing student' : 'Register new student'}
+                </button>
+              </div>
+
+              {registerInline ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium text-muted mb-1">Student ID</label>
+                    <input
+                      {...register('studentId')}
+                      placeholder="e.g. STU-2026-01"
+                      className="w-full rounded-lg border border-border bg-elevated px-3 py-2 text-xs text-ink focus:outline-none focus:border-violet-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-muted mb-1">Full Name</label>
+                    <input
+                      {...register('newStudentName')}
+                      placeholder="e.g. Aarav Mehta"
+                      className="w-full rounded-lg border border-border bg-elevated px-3 py-2 text-xs text-ink focus:outline-none focus:border-violet-500"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-[11px] font-medium text-muted mb-1">Registered Student</label>
+                  <select
+                    {...register('studentId')}
+                    className="w-full rounded-lg border border-border bg-elevated px-3 py-2 text-xs text-ink focus:outline-none focus:border-violet-500"
+                  >
+                    <option value="">Select a student...</option>
+                    {(studentsQuery.data ?? []).map((st) => (
+                      <option key={st.studentId} value={st.studentId}>
+                        {st.name} ({st.studentId})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {errors.studentId && <p className="text-[11px] text-rose-400">{errors.studentId.message}</p>}
+
+              <div>
+                <label className="block text-[11px] font-medium text-muted mb-1">Examination Topic</label>
+                <input
+                  {...register('topic')}
+                  placeholder="Operating Systems, Computer Networks, Algorithms..."
+                  className="w-full rounded-lg border border-border bg-elevated px-3 py-2 text-xs text-ink focus:outline-none focus:border-violet-500"
+                />
+                {errors.topic && <p className="text-[11px] text-rose-400 mt-1">{errors.topic.message}</p>}
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-ink">Questions ({fields.length})</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      append({ questionText: '', questionType: 'STANDARD', referenceAnswer: '' })
+                    }
+                    className="inline-flex items-center gap-1 text-xs text-violet-300 hover:underline"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Question
+                  </button>
+                </div>
+
+                {fields.map((field, index) => (
+                  <div key={field.id} className="rounded-xl border border-border bg-elevated/60 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono text-muted">Question #{index + 1}</span>
+                      <div className="flex items-center gap-2">
+                        <select
+                          {...register(`questions.${index}.questionType`)}
+                          className="rounded-md border border-border bg-surface px-2 py-1 text-[11px] text-ink"
+                        >
+                          <option value="STANDARD">STANDARD</option>
+                          <option value="THEORY">THEORY</option>
+                          <option value="CODE">CODE</option>
+                        </select>
+                        {fields.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => remove(index)}
+                            className="text-muted hover:text-rose-400 p-1"
+                            aria-label="Remove question"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <textarea
+                      rows={2}
+                      {...register(`questions.${index}.questionText`)}
+                      placeholder="Enter examination prompt..."
+                      className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-xs text-ink focus:outline-none focus:border-violet-500"
+                    />
+                    <input
+                      {...register(`questions.${index}.referenceAnswer`)}
+                      placeholder="Optional reference answer for sentence-transformers semantic grading..."
+                      className="w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-ink focus:outline-none focus:border-violet-500"
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-border">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-lg border border-border bg-elevated px-4 py-2 text-xs font-medium text-ink hover:bg-subtle"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={mutation.isPending}
+                  className="rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-50 px-4 py-2 text-xs font-medium text-white transition-colors"
+                >
+                  {mutation.isPending ? 'Creating...' : 'Create Session'}
+                </button>
+              </div>
+            </form>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};

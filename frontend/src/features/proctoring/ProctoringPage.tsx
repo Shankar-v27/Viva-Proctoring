@@ -1,0 +1,268 @@
+import React, { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { motion } from 'framer-motion';
+import { ImagePlus, ShieldCheck, Upload } from 'lucide-react';
+import {
+  analyzeProctoringImage,
+  getEvidenceDownloadUrl,
+  getSessionProctoringEvents,
+} from '@/lib/api/endpoints';
+import { useKnownSessions } from '@/hooks/useKnownSessions';
+import { useToast } from '@/hooks/useToast';
+import { extractErrorMessage } from '@/lib/api/client';
+import { Badge, EmptyState, Panel, SectionHeader } from '@/components/ui/Primitives';
+import { PathBadge } from '@/components/routing/PathBadge';
+import { SeverityBadge } from '@/components/ui/SessionStatusBadge';
+import { formatDateTime } from '@/utils/cn';
+import type { EventSeverity, ProctoringEventResponse, ProctoringEventType, VisionAnalysisPayload } from '@/types/api';
+
+export const ProctoringPage: React.FC = () => {
+  const queryClient = useQueryClient();
+  const { pushToast } = useToast();
+  const { sessions } = useKnownSessions();
+
+  const [sessionId, setSessionId] = useState<string>(sessions[0]?.sessionId ?? '');
+  const activeSid = sessionId || sessions[0]?.sessionId || '';
+
+  const [eventType, setEventType] = useState<ProctoringEventType>('FACE_ABSENT');
+  const [severity, setSeverity] = useState<EventSeverity>('INFO');
+  const [description, setDescription] = useState('');
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [refFile, setRefFile] = useState<File | null>(null);
+  const [latestAnalysis, setLatestAnalysis] = useState<ProctoringEventResponse | null>(null);
+
+  const eventsQuery = useQuery({
+    queryKey: ['proctoring', activeSid],
+    queryFn: () => getSessionProctoringEvents(activeSid),
+    enabled: Boolean(activeSid),
+  });
+
+  const analyzeMut = useMutation({
+    mutationFn: async () => {
+      if (!activeSid) throw new Error('Select a session first');
+      if (!imageFile) throw new Error('Choose a candidate image file (.jpg, .png, .webp, .bmp)');
+      return analyzeProctoringImage({
+        sessionId: activeSid,
+        eventType,
+        severity,
+        description: description.trim() || `Manual vision inspection (${eventType})`,
+        image: imageFile,
+        filename: imageFile.name,
+        referenceImage: refFile ?? undefined,
+      });
+    },
+    onSuccess: (res) => {
+      setLatestAnalysis(res);
+      queryClient.invalidateQueries({ queryKey: ['proctoring', activeSid] });
+      pushToast({
+        title: 'Vision analysis complete',
+        description: `${res.eventType} routed via ${res.routingPath || 'Spring/Go'}`,
+        variant: 'success',
+      });
+    },
+    onError: (err) => {
+      pushToast({ title: 'Vision analysis failed', description: extractErrorMessage(err).message, variant: 'error' });
+    },
+  });
+
+  const latestVision = latestAnalysis?.visionAnalysis as VisionAnalysisPayload | undefined;
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-ink">Vision Proctoring & Evidence</h1>
+          <p className="text-xs text-muted mt-1">
+            Execute local face detection, multiple-face checks, YOLOX object detection, and local reference identity comparison
+          </p>
+        </div>
+
+        <select
+          value={activeSid}
+          onChange={(e) => setSessionId(e.target.value)}
+          className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-ink min-w-[240px]"
+        >
+          <option value="">Select session...</option>
+          {sessions.map((s) => (
+            <option key={s.sessionId} value={s.sessionId}>
+              {s.sessionId} — {s.topic} ({s.status})
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Upload & Analyze Panel */}
+        <Panel className="lg:col-span-5 p-4 space-y-4">
+          <SectionHeader
+            title="Run Vision AI Inspection"
+            subtitle="Uploads multipart image to POST /api/proctoring/analyze"
+          />
+
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] text-muted mb-1">Workload Mapping</label>
+                <select
+                  value={eventType}
+                  onChange={(e) => setEventType(e.target.value as ProctoringEventType)}
+                  className="w-full rounded-lg border border-border bg-elevated px-2.5 py-2 text-ink"
+                >
+                  <option value="FACE_ABSENT">FACE_DETECTION</option>
+                  <option value="MULTIPLE_FACE">MULTIPLE_FACE_DETECTION</option>
+                  <option value="UNAUTHORIZED_OBJECT">OBJECT_DETECTION</option>
+                  <option value="IDENTITY_VERIFIED">IDENTITY_VERIFICATION</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-muted mb-1">Severity</label>
+                <select
+                  value={severity}
+                  onChange={(e) => setSeverity(e.target.value as EventSeverity)}
+                  className="w-full rounded-lg border border-border bg-elevated px-2.5 py-2 text-ink"
+                >
+                  <option value="INFO">INFO</option>
+                  <option value="WARNING">WARNING</option>
+                  <option value="CRITICAL">CRITICAL</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-muted mb-1">Snapshot Image (max 10 MB)</label>
+              <label className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-elevated/60 hover:bg-subtle p-4 cursor-pointer text-muted hover:text-ink transition-colors">
+                <ImagePlus className="w-4 h-4" />
+                <span>{imageFile ? `${imageFile.name} (${(imageFile.size / 1024).toFixed(1)} KB)` : 'Select JPEG / PNG / WEBP image'}</span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/bmp"
+                  className="hidden"
+                  onChange={(e) => setImageFile(e.target.files?.[0] ?? null)}
+                />
+              </label>
+            </div>
+
+            {eventType === 'IDENTITY_VERIFIED' && (
+              <div>
+                <label className="block text-[11px] text-muted mb-1">Enrolled Reference Face Image (optional)</label>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/bmp"
+                  onChange={(e) => setRefFile(e.target.files?.[0] ?? null)}
+                  className="w-full text-xs text-muted file:mr-3 file:rounded-md file:border file:border-border file:bg-elevated file:px-2.5 file:py-1 file:text-xs file:text-ink"
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] text-muted mb-1">Notes</label>
+              <input
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Optional proctoring context..."
+                className="w-full rounded-lg border border-border bg-elevated px-3 py-2 text-ink"
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={!activeSid || !imageFile || analyzeMut.isPending}
+              onClick={() => analyzeMut.mutate()}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-45 py-2.5 text-xs font-medium text-white transition-colors"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              {analyzeMut.isPending ? 'Routing to Python Vision...' : 'Upload & Analyze Snapshot'}
+            </button>
+          </div>
+
+          {latestAnalysis && (
+            <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-3.5 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-ink">Vision Result</span>
+                <PathBadge path={latestAnalysis.routingPath} />
+              </div>
+              {latestVision && (
+                <div className="grid grid-cols-2 gap-2 text-[11px]">
+                  <div>
+                    <span className="text-muted">Faces detected:</span>{' '}
+                    <strong className="text-ink">{latestVision.facesDetected ?? latestVision.faceCount ?? '—'}</strong>
+                  </div>
+                  <div>
+                    <span className="text-muted">Verified:</span>{' '}
+                    <strong className="text-ink">{String(latestVision.verified ?? '—')}</strong>
+                  </div>
+                  <div>
+                    <span className="text-muted">Confidence:</span>{' '}
+                    <strong className="text-ink">{latestVision.confidence?.toFixed(2) ?? '—'}</strong>
+                  </div>
+                  <div>
+                    <span className="text-muted">Model:</span>{' '}
+                    <strong className="text-ink font-mono">{latestVision.model ?? '—'}</strong>
+                  </div>
+                  {(latestVision.detectedObjects ?? []).length > 0 && (
+                    <div className="col-span-2">
+                      <span className="text-muted">Detected objects:</span>{' '}
+                      <strong className="text-amber-300">{latestVision.detectedObjects?.join(', ')}</strong>
+                    </div>
+                  )}
+                  {latestVision.reason && (
+                    <div className="col-span-2 text-amber-300">Reason: {latestVision.reason}</div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </Panel>
+
+        {/* Persisted Evidence Gallery */}
+        <Panel className="lg:col-span-7 p-4 space-y-4">
+          <SectionHeader
+            title="Persisted Proctoring Evidence"
+            subtitle={activeSid ? `Session ${activeSid}` : 'Select a session to inspect evidence'}
+            action={<Badge>{(eventsQuery.data ?? []).length} records</Badge>}
+          />
+
+          {!activeSid || (eventsQuery.data ?? []).length === 0 ? (
+            <EmptyState
+              title="No proctoring evidence found"
+              description="Upload an inspection snapshot on the left or capture frames from the Live Exam Room."
+              icon={<ShieldCheck className="w-5 h-5" />}
+            />
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[600px] overflow-y-auto pr-1">
+              {(eventsQuery.data ?? []).map((ev) => (
+                <div key={ev.eventId} className="rounded-xl border border-border bg-elevated/55 overflow-hidden flex flex-col">
+                  {ev.evidenceId && (
+                    <a
+                      href={getEvidenceDownloadUrl(ev.evidenceId)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="h-36 bg-black/50 overflow-hidden border-b border-border"
+                    >
+                      <img
+                        src={getEvidenceDownloadUrl(ev.evidenceId)}
+                        alt={ev.eventType}
+                        className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
+                      />
+                    </a>
+                  )}
+                  <div className="p-3 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-ink">{ev.eventType}</span>
+                      <SeverityBadge severity={ev.severity} />
+                    </div>
+                    <p className="text-[11px] text-muted">{ev.description}</p>
+                    <div className="flex items-center justify-between text-[10px] font-mono text-muted pt-1">
+                      <span>{ev.evidenceId || 'NO_IMAGE'}</span>
+                      <span>{formatDateTime(ev.timestamp)}</span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </Panel>
+      </div>
+    </motion.div>
+  );
+};
