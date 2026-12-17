@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -54,7 +55,7 @@ def create_app() -> FastAPI:
             content={
                 "error": "VALIDATION_ERROR",
                 "message": "Invalid request payload",
-                "details": exc.errors(),
+                "details": jsonable_encoder(exc.errors()),
                 "path": str(request.url.path),
                 "status": "FAILED",
             },

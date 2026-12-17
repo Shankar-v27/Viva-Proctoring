@@ -71,6 +71,7 @@ class FollowUpRequest(BaseModel):
     topic: Optional[str] = Field(default=None)
     orderNumber: Optional[int] = Field(default=2, ge=1)
     depth: Optional[str] = Field(default=None)
+    workload: Optional[str] = Field(default=None)
     executionPath: Optional[str] = Field(default=None)
 
     @model_validator(mode="after")
@@ -78,7 +79,8 @@ class FollowUpRequest(BaseModel):
         q = (self.question or self.questionText or "").strip()
         ans = (self.studentAnswer or "").strip()
         topic = (self.topic or "").strip()
-        if not q and not ans and not topic:
+        workload = (self.workload or "").strip()
+        if not q and not ans and not topic and workload != "FOLLOW_UP_GENERATION":
             raise ValueError(
                 "At least one of 'question', 'studentAnswer', or 'topic' must be provided"
             )
