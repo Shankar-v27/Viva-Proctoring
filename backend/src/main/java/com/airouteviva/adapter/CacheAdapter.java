@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @Component
@@ -21,12 +22,15 @@ public class CacheAdapter implements ExecutionAdapter {
     @Override
     public Object execute(WorkloadType workloadType, Object payload) {
         log.info("Executing via CACHE adapter: workload={}", workloadType);
-        return Map.of(
-                "status", "COMPLETED_CACHE_HIT",
-                "workload", workloadType,
-                "cached", true,
-                "latencyMs", 1.5,
-                "summary", "Retrieved directly from Go in-process deterministic LRU cache"
-        );
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("status", "COMPLETED_CACHE_HIT");
+        result.put("workload", workloadType);
+        result.put("cached", true);
+        result.put("latencyMs", 1.5);
+        result.put("summary", "Retrieved directly from Go in-process deterministic LRU cache");
+        if (payload instanceof Map<?, ?> map && map.get("cachedOutput") != null) {
+            result.put("cachedOutput", map.get("cachedOutput"));
+        }
+        return result;
     }
 }

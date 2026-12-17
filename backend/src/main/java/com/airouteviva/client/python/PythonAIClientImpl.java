@@ -3,13 +3,16 @@ package com.airouteviva.client.python;
 import com.airouteviva.client.python.dto.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -21,8 +24,22 @@ public class PythonAIClientImpl implements PythonAIClient {
     private final RestClient restClient;
     private final boolean stubEnabled;
 
-    public PythonAIClientImpl(@Value("${app.python-ai.stub-enabled:true}") boolean stubEnabled) {
-        this.restClient = RestClient.builder().build();
+    public PythonAIClientImpl(boolean stubEnabled) {
+        this(stubEnabled, 5000, 60000);
+    }
+
+    @Autowired
+    public PythonAIClientImpl(
+            @Value("${app.python-ai.stub-enabled:false}") boolean stubEnabled,
+            @Value("${app.python-ai.connect-timeout-ms:5000}") int connectTimeoutMs,
+            @Value("${app.python-ai.read-timeout-ms:60000}") int readTimeoutMs
+    ) {
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
+        requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
+        this.restClient = RestClient.builder()
+                .requestFactory(requestFactory)
+                .build();
         this.stubEnabled = stubEnabled;
     }
 

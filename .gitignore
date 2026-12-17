@@ -18,6 +18,14 @@ target/
 data/
 *.log
 
+# Python test/runtime caches & local env
+.pytest_cache/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+
 # IDE
 .idea/
 *.iml

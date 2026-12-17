@@ -1,14 +1,14 @@
 package com.airouteviva.client.python.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import java.util.List;
-import java.util.Map;
 
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class VisionAnalysisRequest {
     private String workloadType;
     private String imageBase64;
     private String candidateId;
+    private String referenceImageBase64;
+    private String executionPath;
 
     public VisionAnalysisRequest() {
     }
@@ -17,6 +17,14 @@ public class VisionAnalysisRequest {
         this.workloadType = workloadType;
         this.imageBase64 = imageBase64;
         this.candidateId = candidateId;
+    }
+
+    public VisionAnalysisRequest(String workloadType, String imageBase64, String candidateId, String referenceImageBase64, String executionPath) {
+        this.workloadType = workloadType;
+        this.imageBase64 = imageBase64;
+        this.candidateId = candidateId;
+        this.referenceImageBase64 = referenceImageBase64;
+        this.executionPath = executionPath;
     }
 
     public String getWorkloadType() {
@@ -41,5 +49,21 @@ public class VisionAnalysisRequest {
 
     public void setCandidateId(String candidateId) {
         this.candidateId = candidateId;
+    }
+
+    public String getReferenceImageBase64() {
+        return referenceImageBase64;
+    }
+
+    public void setReferenceImageBase64(String referenceImageBase64) {
+        this.referenceImageBase64 = referenceImageBase64;
+    }
+
+    public String getExecutionPath() {
+        return executionPath;
+    }
+
+    public void setExecutionPath(String executionPath) {
+        this.executionPath = executionPath;
     }
 }

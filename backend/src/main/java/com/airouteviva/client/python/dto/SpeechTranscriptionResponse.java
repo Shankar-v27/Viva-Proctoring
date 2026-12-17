@@ -1,12 +1,19 @@
 package com.airouteviva.client.python.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public class SpeechTranscriptionResponse {
     private String transcript;
     private double confidence;
     private Long durationMs;
+    private String language;
+    private Double processingTimeMs;
+    private String model;
+    private String device;
+    private String status;
 
     public SpeechTranscriptionResponse() {
     }
@@ -39,5 +46,45 @@ public class SpeechTranscriptionResponse {
 
     public void setDurationMs(Long durationMs) {
         this.durationMs = durationMs;
+    }
+
+    public String getLanguage() {
+        return language;
+    }
+
+    public void setLanguage(String language) {
+        this.language = language;
+    }
+
+    public Double getProcessingTimeMs() {
+        return processingTimeMs;
+    }
+
+    public void setProcessingTimeMs(Double processingTimeMs) {
+        this.processingTimeMs = processingTimeMs;
+    }
+
+    public String getModel() {
+        return model;
+    }
+
+    public void setModel(String model) {
+        this.model = model;
+    }
+
+    public String getDevice() {
+        return device;
+    }
+
+    public void setDevice(String device) {
+        this.device = device;
+    }
+
+    public String getStatus() {
+        return status;
+    }
+
+    public void setStatus(String status) {
+        this.status = status;
     }
 }

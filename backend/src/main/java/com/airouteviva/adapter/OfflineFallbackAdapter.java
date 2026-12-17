@@ -23,6 +23,8 @@ public class OfflineFallbackAdapter implements ExecutionAdapter {
         log.warn("Executing via OFFLINE_FALLBACK adapter: workload={} - Emergency rule-based fallback activated", workloadType);
         return Map.of(
                 "status", "COMPLETED_OFFLINE_FALLBACK",
+                "source", "OFFLINE_FALLBACK",
+                "fallback", true,
                 "workload", workloadType,
                 "confidence", 0.65,
                 "summary", "Emergency heuristic evaluated to ensure exam continuity under constrained offline conditions"
