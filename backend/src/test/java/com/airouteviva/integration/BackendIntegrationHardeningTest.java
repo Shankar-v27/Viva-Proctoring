@@ -34,9 +34,13 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.web.client.ResourceAccessException;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -290,5 +294,60 @@ class BackendIntegrationHardeningTest {
         assertEquals(true, fallbackMap.get("fallback"));
         assertEquals("OFFLINE_FALLBACK", fallbackMap.get("source"));
         assertEquals("COMPLETED_OFFLINE_FALLBACK", fallbackMap.get("status"));
+    }
+
+    @Test
+    void testControlledErrorHandling_400_404_413_503() throws Exception {
+        studentService.createStudent(new CreateStudentRequest("STU-ERR-CTRL", "Karan Kapoor"));
+        var session = sessionService.createSession(new CreateSessionRequest(
+                "STU-ERR-CTRL", "Distributed Systems",
+                List.of(new CreateQuestionRequest("What is Paxos?", 1, "STANDARD"))
+        ));
+        sessionService.startSession(session.getSessionId());
+        String questionId = session.getQuestions().get(0).getQuestionId();
+
+        // 1. Oversized image > 10 MB -> 413 PAYLOAD_TOO_LARGE
+        byte[] oversized = new byte[10 * 1024 * 1024 + 128];
+        MockMultipartFile hugeImg = new MockMultipartFile("image", "huge.png", "image/png", oversized);
+        mockMvc.perform(multipart("/api/proctoring/analyze")
+                        .file(hugeImg)
+                        .param("sessionId", session.getSessionId())
+                        .param("eventType", "UNAUTHORIZED_OBJECT"))
+                .andExpect(status().isPayloadTooLarge());
+
+        // 2. Invalid audio file type -> 400 BAD_REQUEST
+        MockMultipartFile badAudio = new MockMultipartFile("audio", "malware.exe", "application/octet-stream", new byte[]{1, 2, 3});
+        mockMvc.perform(multipart("/api/viva/sessions/" + session.getSessionId() + "/answers/audio")
+                        .file(badAudio)
+                        .param("questionId", questionId))
+                .andExpect(status().isBadRequest());
+
+        // 3. Invalid session -> 404 NOT_FOUND
+        byte[] validPng = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01};
+        MockMultipartFile pngFile = new MockMultipartFile("image", "frame.png", "image/png", validPng);
+        mockMvc.perform(multipart("/api/proctoring/analyze")
+                        .file(pngFile)
+                        .param("sessionId", "SES-DOES-NOT-EXIST")
+                        .param("eventType", "FACE_ABSENT"))
+                .andExpect(status().isNotFound());
+
+        // 4. Missing model in Python (503) -> 503 SERVICE_UNAVAILABLE (no fake AI result)
+        doThrow(HttpServerErrorException.create(HttpStatus.SERVICE_UNAVAILABLE, "Service Unavailable", HttpHeaders.EMPTY,
+                "{\"detail\":\"ONNX model unavailable\"}".getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8))
+                .when(pythonAIClient).analyzeVision(any(), any());
+        mockMvc.perform(multipart("/api/proctoring/analyze")
+                        .file(pngFile)
+                        .param("sessionId", session.getSessionId())
+                        .param("eventType", "UNAUTHORIZED_OBJECT"))
+                .andExpect(status().isServiceUnavailable());
+
+        // 5. Python service unreachable -> 503 SERVICE_UNAVAILABLE
+        doThrow(new ResourceAccessException("Connection refused"))
+                .when(pythonAIClient).analyzeVision(any(), any());
+        mockMvc.perform(multipart("/api/proctoring/analyze")
+                        .file(pngFile)
+                        .param("sessionId", session.getSessionId())
+                        .param("eventType", "MULTIPLE_FACE"))
+                .andExpect(status().isServiceUnavailable());
     }
 }
