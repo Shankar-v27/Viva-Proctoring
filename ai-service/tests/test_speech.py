@@ -99,3 +99,24 @@ def test_speech_model_unavailable_returns_503(client, monkeypatch):
     )
     assert resp.status_code == 503
     assert resp.json()["error"] == "MODEL_UNAVAILABLE"
+
+
+def test_speech_real_faster_whisper_when_cached(client):
+    """Runs real faster-whisper inference when tiny.en is locally cached."""
+    settings = get_settings()
+    whisper_dir = Path(settings.speech_model_cache_dir) / "models--Systran--faster-whisper-tiny.en"
+    if not whisper_dir.exists():
+        return
+
+    wav_bytes = (FIXTURES / "sample_tone.wav").read_bytes()
+    resp = client.post(
+        "/speech/transcribe",
+        data={"language": "en"},
+        files={"file": ("sample_tone.wav", wav_bytes, "audio/wav")},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["durationMs"] == 1000
+    assert data["model"] == f"faster-whisper/{settings.speech_lightweight_model}"
+    assert data["status"] == "COMPLETED"
+    assert isinstance(data["transcript"], str)

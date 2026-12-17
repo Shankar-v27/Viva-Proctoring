@@ -214,3 +214,23 @@ def test_vision_invalid_and_unsupported_requests(client, monkeypatch):
         files={"file": ("huge.jpg", oversized, "image/jpeg")},
     )
     assert resp_large.status_code == 413
+
+
+def test_object_detection_real_yolox_onnx_when_present(client):
+    """Runs real ONNX Runtime YOLOX-Nano inference when yolox_nano.onnx is present."""
+    settings = get_settings()
+    if not Path(settings.vision_object_onnx_path).is_file():
+        return
+
+    resp = client.post(
+        "/vision/analyze",
+        json={
+            "workloadType": "OBJECT_DETECTION",
+            "imageBase64": _b64("single_face.jpg"),
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "person" in data["detectedObjects"]
+    assert data["model"] == Path(settings.vision_object_onnx_path).name
+    assert data["processingTimeMs"] > 0

@@ -47,7 +47,13 @@ class EvaluationService:
         path = (execution_path or "").upper()
         comp = (complexity or "").upper()
         if path == "HIGHER_CAPABILITY_LOCAL" or (path != "LIGHTWEIGHT_LOCAL" and comp == "HIGH"):
-            return "eval_high", self.settings.eval_high_model, True
+            model_name = self.settings.eval_high_model
+            key = (
+                "eval_lightweight"
+                if model_name == self.settings.eval_lightweight_model
+                else "eval_high"
+            )
+            return key, model_name, True
         return "eval_lightweight", self.settings.eval_lightweight_model, False
 
     def _load_embedder(self, key: str, model_name: str, mem_intensive: bool) -> Any:

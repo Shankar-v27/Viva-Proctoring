@@ -36,11 +36,13 @@ class SpeechService:
     def _select_model_spec(self, execution_path: Optional[str]) -> tuple[str, str, bool]:
         path = (execution_path or "").upper()
         if path == "HIGHER_CAPABILITY_LOCAL":
-            return (
-                "speech_high",
-                self.settings.speech_high_model,
-                True,
+            model_size = self.settings.speech_high_model
+            key = (
+                "speech_lightweight"
+                if model_size == self.settings.speech_lightweight_model
+                else "speech_high"
             )
+            return key, model_size, True
         return (
             "speech_lightweight",
             self.settings.speech_lightweight_model,
