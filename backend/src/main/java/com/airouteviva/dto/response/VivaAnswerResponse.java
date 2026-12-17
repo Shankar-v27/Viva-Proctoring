@@ -1,7 +1,10 @@
 package com.airouteviva.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
+import java.util.Map;
 
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public class VivaAnswerResponse {
     private String answerId;
     private String questionId;
@@ -12,6 +15,7 @@ public class VivaAnswerResponse {
     private String evaluation;
     private String feedback;
     private String evaluationRoutingPath;
+    private Map<String, Object> communicationMetrics;
 
     public VivaAnswerResponse() {
     }
@@ -94,5 +98,13 @@ public class VivaAnswerResponse {
 
     public void setEvaluationRoutingPath(String evaluationRoutingPath) {
         this.evaluationRoutingPath = evaluationRoutingPath;
+    }
+
+    public Map<String, Object> getCommunicationMetrics() {
+        return communicationMetrics;
+    }
+
+    public void setCommunicationMetrics(Map<String, Object> communicationMetrics) {
+        this.communicationMetrics = communicationMetrics;
     }
 }

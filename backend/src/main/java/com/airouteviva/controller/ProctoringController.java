@@ -2,6 +2,8 @@ package com.airouteviva.controller;
 
 import com.airouteviva.dto.request.ProctoringEventRequest;
 import com.airouteviva.dto.response.ProctoringEventResponse;
+import com.airouteviva.entity.enums.EventSeverity;
+import com.airouteviva.entity.enums.ProctoringEventType;
 import com.airouteviva.service.ProctoringService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -12,6 +14,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -31,6 +34,20 @@ public class ProctoringController {
     @Operation(summary = "Record proctoring event", description = "Records a proctoring event, stores attached evidence, and triggers vision AI routing if required")
     public ResponseEntity<ProctoringEventResponse> recordEvent(@Valid @RequestBody ProctoringEventRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(proctoringService.recordEvent(request));
+    }
+
+    @PostMapping(value = "/analyze", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Analyze proctoring image", description = "Accepts a multipart frame upload, persists evidence safely, and executes vision AI inference through Go router")
+    public ResponseEntity<ProctoringEventResponse> analyzeImage(
+            @RequestParam("sessionId") String sessionId,
+            @RequestParam("eventType") ProctoringEventType eventType,
+            @RequestParam(value = "severity", required = false) EventSeverity severity,
+            @RequestParam(value = "description", required = false) String description,
+            @RequestPart("image") MultipartFile image,
+            @RequestPart(value = "referenceImage", required = false) MultipartFile referenceImage
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(proctoringService.analyzeImageUpload(sessionId, image, referenceImage, eventType, severity, description));
     }
 
     @GetMapping("/{sessionId}")

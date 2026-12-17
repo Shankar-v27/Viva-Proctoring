@@ -4,11 +4,17 @@ server:
 spring:
   application:
     name: viva-control-plane
+  servlet:
+    multipart:
+      max-file-size: 25MB
+      max-request-size: 30MB
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/viva_proctoring}
     username: ${DB_USERNAME:postgres}
-    password: ${DB_PASSWORD:postgres}
+    password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
+    hikari:
+      initialization-fail-timeout: 5000
   jpa:
     hibernate:
       ddl-auto: update
@@ -26,12 +32,14 @@ app:
     connect-timeout-ms: 5000
     read-timeout-ms: 15000
   python-ai:
-    vision-url: ${AI_VISION_URL:http://localhost:5001}
-    speech-url: ${AI_SPEECH_URL:http://localhost:5002}
-    evaluation-url: ${AI_EVALUATION_URL:http://localhost:5003}
-    communication-url: ${AI_COMMUNICATION_URL:http://localhost:5004}
-    followup-url: ${AI_FOLLOWUP_URL:http://localhost:5005}
-    stub-enabled: ${PYTHON_STUB_ENABLED:true} # Clean stub enabled if Python services are not running
+    vision-url: ${AI_VISION_URL:http://localhost:8001/vision}
+    speech-url: ${AI_SPEECH_URL:http://localhost:8001/speech}
+    evaluation-url: ${AI_EVALUATION_URL:http://localhost:8001/answer}
+    communication-url: ${AI_COMMUNICATION_URL:http://localhost:8001/communication}
+    followup-url: ${AI_FOLLOWUP_URL:http://localhost:8001/followup}
+    stub-enabled: ${PYTHON_STUB_ENABLED:false}
+    connect-timeout-ms: ${AI_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${AI_READ_TIMEOUT_MS:60000}
   evidence:
     storage-path: ${EVIDENCE_STORAGE_PATH:./data/evidence}
 

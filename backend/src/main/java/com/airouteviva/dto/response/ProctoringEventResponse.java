@@ -2,8 +2,10 @@ package com.airouteviva.dto.response;
 
 import com.airouteviva.entity.enums.EventSeverity;
 import com.airouteviva.entity.enums.ProctoringEventType;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public class ProctoringEventResponse {
     private String eventId;
     private String sessionId;
@@ -13,6 +15,8 @@ public class ProctoringEventResponse {
     private Instant timestamp;
     private String evidenceId;
     private String evidenceUrl;
+    private Object visionAnalysis;
+    private String routingPath;
 
     public ProctoringEventResponse() {
     }
@@ -90,5 +94,21 @@ public class ProctoringEventResponse {
 
     public void setEvidenceUrl(String evidenceUrl) {
         this.evidenceUrl = evidenceUrl;
+    }
+
+    public Object getVisionAnalysis() {
+        return visionAnalysis;
+    }
+
+    public void setVisionAnalysis(Object visionAnalysis) {
+        this.visionAnalysis = visionAnalysis;
+    }
+
+    public String getRoutingPath() {
+        return routingPath;
+    }
+
+    public void setRoutingPath(String routingPath) {
+        this.routingPath = routingPath;
     }
 }

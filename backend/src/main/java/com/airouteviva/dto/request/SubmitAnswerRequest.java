@@ -15,6 +15,10 @@ public class SubmitAnswerRequest {
 
     private String audioBase64; // optional raw audio snippet for speech-to-text pipeline
 
+    private String referenceAnswer; // optional reference answer override for evaluation
+
+    private String language; // optional ISO language code for speech-to-text
+
     public SubmitAnswerRequest() {
     }
 
@@ -62,5 +66,21 @@ public class SubmitAnswerRequest {
 
     public void setAudioBase64(String audioBase64) {
         this.audioBase64 = audioBase64;
+    }
+
+    public String getReferenceAnswer() {
+        return referenceAnswer;
+    }
+
+    public void setReferenceAnswer(String referenceAnswer) {
+        this.referenceAnswer = referenceAnswer;
+    }
+
+    public String getLanguage() {
+        return language;
+    }
+
+    public void setLanguage(String language) {
+        this.language = language;
     }
 }

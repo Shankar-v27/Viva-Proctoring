@@ -1,7 +1,9 @@
 package com.airouteviva.controller;
 
 import com.airouteviva.dto.request.CreateSessionRequest;
+import com.airouteviva.dto.request.GenerateFollowUpRequest;
 import com.airouteviva.dto.request.SubmitAnswerRequest;
+import com.airouteviva.dto.response.FollowUpQuestionResponse;
 import com.airouteviva.dto.response.VivaAnswerResponse;
 import com.airouteviva.dto.response.VivaQuestionResponse;
 import com.airouteviva.dto.response.VivaSessionResponse;
@@ -10,8 +12,10 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -58,12 +62,34 @@ public class VivaSessionController {
     }
 
     @PostMapping("/{sessionId}/answers")
-    @Operation(summary = "Submit question answer", description = "Submits an answer, routes speech-to-text and answer-evaluation through Go AI router")
+    @Operation(summary = "Submit question answer", description = "Submits an answer, routes speech-to-text, answer-evaluation, and communication analysis through Go AI router")
     public ResponseEntity<VivaAnswerResponse> submitAnswer(
             @PathVariable String sessionId,
             @Valid @RequestBody SubmitAnswerRequest request
     ) {
         return ResponseEntity.status(HttpStatus.CREATED).body(sessionService.submitAnswer(sessionId, request));
+    }
+
+    @PostMapping(value = "/{sessionId}/answers/audio", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Submit audio answer", description = "Uploads spoken answer audio, executes STT -> Evaluation -> Communication analysis via Go router and Python AI")
+    public ResponseEntity<VivaAnswerResponse> submitAudioAnswer(
+            @PathVariable String sessionId,
+            @RequestParam("questionId") String questionId,
+            @RequestPart("audio") MultipartFile audio,
+            @RequestParam(value = "language", required = false) String language,
+            @RequestParam(value = "referenceAnswer", required = false) String referenceAnswer
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(sessionService.submitAudioAnswer(sessionId, questionId, audio, language, referenceAnswer));
+    }
+
+    @PostMapping("/{sessionId}/followup")
+    @Operation(summary = "Generate follow-up question", description = "Routes follow-up question generation through Go AI router and persists generated question")
+    public ResponseEntity<FollowUpQuestionResponse> generateFollowUp(
+            @PathVariable String sessionId,
+            @RequestBody(required = false) GenerateFollowUpRequest request
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(sessionService.generateFollowUp(sessionId, request));
     }
 
     @GetMapping("/{sessionId}/answers")

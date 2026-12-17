@@ -15,6 +15,8 @@ public class CreateQuestionRequest {
 
     private String questionType = "STANDARD";
 
+    private String referenceAnswer;
+
     public CreateQuestionRequest() {
     }
 
@@ -22,6 +24,11 @@ public class CreateQuestionRequest {
         this.questionText = questionText;
         this.orderNumber = orderNumber;
         this.questionType = questionType != null ? questionType : "STANDARD";
+    }
+
+    public CreateQuestionRequest(String questionText, Integer orderNumber, String questionType, String referenceAnswer) {
+        this(questionText, orderNumber, questionType);
+        this.referenceAnswer = referenceAnswer;
     }
 
     public String getQuestionId() {
@@ -54,5 +61,13 @@ public class CreateQuestionRequest {
 
     public void setQuestionType(String questionType) {
         this.questionType = questionType;
+    }
+
+    public String getReferenceAnswer() {
+        return referenceAnswer;
+    }
+
+    public void setReferenceAnswer(String referenceAnswer) {
+        this.referenceAnswer = referenceAnswer;
     }
 }

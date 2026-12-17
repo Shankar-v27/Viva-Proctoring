@@ -1,12 +1,15 @@
 package com.airouteviva.service;
 
 import com.airouteviva.dto.request.ProctoringEventRequest;
+import com.airouteviva.dto.response.AIOrchestrationResult;
 import com.airouteviva.dto.response.ProctoringEventResponse;
 import com.airouteviva.entity.Evidence;
 import com.airouteviva.entity.ProctoringEvent;
+import com.airouteviva.entity.VivaSession;
 import com.airouteviva.entity.enums.Complexity;
 import com.airouteviva.entity.enums.EventSeverity;
 import com.airouteviva.entity.enums.Priority;
+import com.airouteviva.entity.enums.ProctoringEventType;
 import com.airouteviva.entity.enums.WorkloadType;
 import com.airouteviva.exception.ResourceNotFoundException;
 import com.airouteviva.repository.EvidenceRepository;
@@ -18,24 +21,44 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class ProctoringService {
 
     private static final Logger log = LoggerFactory.getLogger(ProctoringService.class);
+    private static final Pattern SAFE_SESSION_ID = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
+    private static final long MAX_EVIDENCE_BYTES = 10L * 1024 * 1024;
+    private static final Set<String> ALLOWED_IMAGE_MIME_TYPES = Set.of(
+            "image/jpeg", "image/jpg", "image/png", "image/webp", "image/bmp"
+    );
+    private static final Map<String, String> MIME_TO_EXTENSION = Map.of(
+            "image/jpeg", ".jpg",
+            "image/jpg", ".jpg",
+            "image/png", ".png",
+            "image/webp", ".webp",
+            "image/bmp", ".bmp",
+            "video/mp4", ".mp4"
+    );
 
     private final ProctoringEventRepository eventRepository;
     private final EvidenceRepository evidenceRepository;
@@ -70,51 +93,121 @@ public class ProctoringService {
     }
 
     @Transactional
+    public ProctoringEventResponse analyzeImageUpload(
+            String sessionId,
+            MultipartFile image,
+            MultipartFile referenceImage,
+            ProctoringEventType eventType,
+            EventSeverity severity,
+            String description
+    ) {
+        validateSafeSessionId(sessionId);
+        if (!sessionRepository.existsBySessionId(sessionId)) {
+            throw new ResourceNotFoundException("Session not found: " + sessionId);
+        }
+        if (eventType == null) {
+            throw new IllegalArgumentException("eventType is required");
+        }
+        ValidatedImage validatedImage = validateMultipartImage(image, "image");
+        ValidatedImage validatedRef = (referenceImage != null && !referenceImage.isEmpty())
+                ? validateMultipartImage(referenceImage, "referenceImage")
+                : null;
+
+        ProctoringEventRequest req = new ProctoringEventRequest(
+                sessionId,
+                eventType,
+                severity != null ? severity : EventSeverity.INFO,
+                description
+        );
+        req.setEvidenceBase64(Base64.getEncoder().encodeToString(validatedImage.bytes()));
+        req.setFileType(validatedImage.mimeType());
+        if (validatedRef != null) {
+            req.setReferenceImageBase64(Base64.getEncoder().encodeToString(validatedRef.bytes()));
+        }
+        return recordEvent(req);
+    }
+
+    @Transactional
     public ProctoringEventResponse recordEvent(ProctoringEventRequest request) {
+        validateSafeSessionId(request.getSessionId());
+
         String eventId = "EVT-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
         String evidenceId = null;
+        String cleanEvidenceBase64 = stripDataUriPrefix(request.getEvidenceBase64());
+        String cleanReferenceBase64 = stripDataUriPrefix(request.getReferenceImageBase64());
 
-        // 1. Process evidence file if attached
-        if (request.getEvidenceBase64() != null && !request.getEvidenceBase64().isBlank()) {
+        // 1. Validate & store evidence safely without trusting client filenames
+        if (cleanEvidenceBase64 != null && !cleanEvidenceBase64.isBlank()) {
+            String normalizedMime = normalizeMimeType(request.getFileType(), true);
+            byte[] data = decodeAndValidateBase64(cleanEvidenceBase64, "evidenceBase64");
+
             evidenceId = "EVD-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-            String fileName = request.getFileName() != null ? request.getFileName() : (evidenceId + ".jpg");
-            String fileType = request.getFileType() != null ? request.getFileType() : "image/jpeg";
+            String safeExtension = MIME_TO_EXTENSION.getOrDefault(normalizedMime, ".jpg");
+            String safeFileName = evidenceId + safeExtension;
 
-            Path sessionDir = Paths.get(evidenceStoragePath, request.getSessionId());
+            Path baseDir = Paths.get(evidenceStoragePath).toAbsolutePath().normalize();
+            Path sessionDir = baseDir.resolve(request.getSessionId()).normalize();
+            if (!sessionDir.startsWith(baseDir)) {
+                throw new IllegalArgumentException("Invalid session storage path");
+            }
+
             try {
                 Files.createDirectories(sessionDir);
-                Path filePath = sessionDir.resolve(fileName);
-                byte[] data = Base64.getDecoder().decode(request.getEvidenceBase64());
-                try (FileOutputStream fos = new FileOutputStream(filePath.toFile())) {
-                    fos.write(data);
+                Path filePath = sessionDir.resolve(safeFileName).normalize();
+                if (!filePath.startsWith(sessionDir)) {
+                    throw new IllegalArgumentException("Invalid evidence file path");
                 }
+                Files.write(filePath, data);
 
                 Evidence evidence = new Evidence(
                         evidenceId,
                         request.getSessionId(),
                         eventId,
-                        fileName,
+                        safeFileName,
                         filePath.toString(),
-                        fileType,
+                        normalizedMime,
                         Instant.now()
                 );
                 evidenceRepository.save(evidence);
-                log.info("Saved evidence file for event {}: {}", eventId, filePath);
+                log.info("Saved evidence {} ({} bytes) for event {}", evidenceId, data.length, eventId);
+            } catch (IllegalArgumentException ex) {
+                throw ex;
             } catch (Exception ex) {
-                log.error("Failed to store evidence file: {}", ex.getMessage());
+                log.error("Failed to store evidence file for event {}: {}", eventId, ex.getMessage());
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to persist evidence media");
             }
         }
 
-        // 2. Trigger AI verification workload through Go Router if proctoring vision workload applies
+        // 2. Trigger AI verification workload through Go Router when image payload is attached
         WorkloadType aiWorkload = mapEventToWorkload(request);
-        if (aiWorkload != null) {
-            aiOrchestrationService.orchestrateAIRequest(
+        AIOrchestrationResult aiResult = null;
+        if (aiWorkload != null && cleanEvidenceBase64 != null && !cleanEvidenceBase64.isBlank()) {
+            String candidateId = request.getCandidateId();
+            if (candidateId == null || candidateId.isBlank()) {
+                candidateId = sessionRepository.findBySessionId(request.getSessionId())
+                        .map(VivaSession::getStudentId)
+                        .orElse("candidate");
+            }
+            Map<String, Object> visionPayload = new HashMap<>();
+            visionPayload.put("imageBase64", cleanEvidenceBase64);
+            visionPayload.put("candidateId", candidateId);
+            if (cleanReferenceBase64 != null && !cleanReferenceBase64.isBlank()) {
+                decodeAndValidateBase64(cleanReferenceBase64, "referenceImageBase64");
+                visionPayload.put("referenceImageBase64", cleanReferenceBase64);
+            }
+            if (request.getDescription() != null && !request.getDescription().isBlank()) {
+                visionPayload.put("description", request.getDescription());
+            }
+
+            aiResult = aiOrchestrationService.orchestrateAIRequest(
                     request.getSessionId(),
                     aiWorkload,
                     Complexity.LOW,
                     Priority.HIGH,
-                    request.getDescription()
+                    visionPayload
             );
+        } else if (aiWorkload != null) {
+            log.debug("Skipping remote Python vision call for event {} without attached image payload", eventId);
         }
 
         // 3. Save proctoring event
@@ -129,6 +222,12 @@ public class ProctoringService {
         event = eventRepository.save(event);
 
         ProctoringEventResponse response = mapToResponse(event);
+        if (aiResult != null) {
+            response.setVisionAnalysis(aiResult.getExecutionOutput());
+            if (aiResult.getRoutingDecision() != null && aiResult.getRoutingDecision().getSelectedPath() != null) {
+                response.setRoutingPath(aiResult.getRoutingDecision().getSelectedPath().name());
+            }
+        }
         eventPublisher.publishProctoringEvent(request.getSessionId(), eventId, response);
 
         return response;
@@ -182,5 +281,94 @@ public class ProctoringService {
                 event.getEvidenceId(),
                 evidenceUrl
         );
+    }
+
+    private void validateSafeSessionId(String sessionId) {
+        if (sessionId == null || !SAFE_SESSION_ID.matcher(sessionId).matches()) {
+            throw new IllegalArgumentException("Invalid sessionId format");
+        }
+    }
+
+    private ValidatedImage validateMultipartImage(MultipartFile file, String fieldName) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException(fieldName + " file must not be empty");
+        }
+        if (file.getSize() > MAX_EVIDENCE_BYTES) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, fieldName + " exceeds 10 MB limit");
+        }
+        String mimeType = normalizeMimeType(file.getContentType(), false);
+        String originalName = file.getOriginalFilename();
+        if (originalName != null && !originalName.isBlank()) {
+            String lower = originalName.toLowerCase(Locale.ROOT);
+            boolean validExt = lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png")
+                    || lower.endsWith(".webp") || lower.endsWith(".bmp");
+            if (!validExt) {
+                throw new IllegalArgumentException("Unsupported image extension for " + fieldName);
+            }
+            if ("application/octet-stream".equalsIgnoreCase(file.getContentType())) {
+                mimeType = inferImageMimeFromFilename(lower);
+            }
+        }
+        try {
+            byte[] bytes = file.getBytes();
+            if (bytes.length == 0) {
+                throw new IllegalArgumentException(fieldName + " file is empty");
+            }
+            if (bytes.length > MAX_EVIDENCE_BYTES) {
+                throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, fieldName + " exceeds 10 MB limit");
+            }
+            return new ValidatedImage(bytes, mimeType);
+        } catch (IOException ex) {
+            throw new IllegalArgumentException("Could not read uploaded " + fieldName);
+        }
+    }
+
+    private String normalizeMimeType(String contentType, boolean allowVideo) {
+        if (contentType == null || contentType.isBlank()) {
+            return "image/jpeg";
+        }
+        String normalized = contentType.split(";")[0].trim().toLowerCase(Locale.ROOT);
+        if (ALLOWED_IMAGE_MIME_TYPES.contains(normalized) || (allowVideo && "video/mp4".equals(normalized))) {
+            return normalized;
+        }
+        if ("application/octet-stream".equals(normalized)) {
+            return normalized;
+        }
+        throw new IllegalArgumentException("Unsupported media content type: " + normalized);
+    }
+
+    private String inferImageMimeFromFilename(String lowerName) {
+        if (lowerName.endsWith(".png")) return "image/png";
+        if (lowerName.endsWith(".webp")) return "image/webp";
+        if (lowerName.endsWith(".bmp")) return "image/bmp";
+        return "image/jpeg";
+    }
+
+    private String stripDataUriPrefix(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("data:") && trimmed.contains(",")) {
+            return trimmed.substring(trimmed.indexOf(',') + 1).trim();
+        }
+        return trimmed;
+    }
+
+    private byte[] decodeAndValidateBase64(String cleanBase64, String fieldName) {
+        byte[] decoded;
+        try {
+            decoded = Base64.getDecoder().decode(cleanBase64);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Invalid base64 encoding for " + fieldName);
+        }
+        if (decoded.length == 0) {
+            throw new IllegalArgumentException(fieldName + " decoded to 0 bytes");
+        }
+        if (decoded.length > MAX_EVIDENCE_BYTES) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, fieldName + " exceeds 10 MB limit");
+        }
+        return decoded;
+    }
+
+    private record ValidatedImage(byte[] bytes, String mimeType) {
     }
 }

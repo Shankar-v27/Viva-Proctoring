@@ -1,0 +1,4 @@
+# Isolated development stub profile (use --spring.profiles.active=dev only when Python AI service is offline)
+app:
+  python-ai:
+    stub-enabled: ${PYTHON_STUB_ENABLED:true}

@@ -29,6 +29,9 @@ public class VivaQuestion {
     @Column(name = "question_type", nullable = false, length = 64)
     private String questionType;
 
+    @Column(name = "reference_answer", length = 4096)
+    private String referenceAnswer;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -41,6 +44,11 @@ public class VivaQuestion {
         this.questionText = questionText;
         this.orderNumber = orderNumber;
         this.questionType = questionType != null ? questionType : "STANDARD";
+    }
+
+    public VivaQuestion(String questionId, String sessionId, String questionText, Integer orderNumber, String questionType, String referenceAnswer) {
+        this(questionId, sessionId, questionText, orderNumber, questionType);
+        this.referenceAnswer = referenceAnswer;
     }
 
     @PrePersist
@@ -97,6 +105,14 @@ public class VivaQuestion {
 
     public void setQuestionType(String questionType) {
         this.questionType = questionType;
+    }
+
+    public String getReferenceAnswer() {
+        return referenceAnswer;
+    }
+
+    public void setReferenceAnswer(String referenceAnswer) {
+        this.referenceAnswer = referenceAnswer;
     }
 
     public Instant getCreatedAt() {

@@ -19,9 +19,13 @@ public class ProctoringEventRequest {
 
     private String evidenceBase64; // Base64 encoded snapshot/clip
 
+    private String referenceImageBase64; // Optional enrolled candidate image for IDENTITY_VERIFICATION
+
+    private String candidateId;
+
     private String fileName;
 
-    private String fileType; // image/jpeg, video/mp4
+    private String fileType; // image/jpeg, image/png, video/mp4
 
     public ProctoringEventRequest() {
     }
@@ -71,6 +75,22 @@ public class ProctoringEventRequest {
 
     public void setEvidenceBase64(String evidenceBase64) {
         this.evidenceBase64 = evidenceBase64;
+    }
+
+    public String getReferenceImageBase64() {
+        return referenceImageBase64;
+    }
+
+    public void setReferenceImageBase64(String referenceImageBase64) {
+        this.referenceImageBase64 = referenceImageBase64;
+    }
+
+    public String getCandidateId() {
+        return candidateId;
+    }
+
+    public void setCandidateId(String candidateId) {
+        this.candidateId = candidateId;
     }
 
     public String getFileName() {

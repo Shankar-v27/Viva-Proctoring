@@ -30,12 +30,12 @@ services:
       DB_USERNAME: postgres
       DB_PASSWORD: postgres
       GO_ROUTER_URL: http://host.docker.internal:8082
-      AI_VISION_URL: http://host.docker.internal:5001
-      AI_SPEECH_URL: http://host.docker.internal:5002
-      AI_EVALUATION_URL: http://host.docker.internal:5003
-      AI_COMMUNICATION_URL: http://host.docker.internal:5004
-      AI_FOLLOWUP_URL: http://host.docker.internal:5005
-      PYTHON_STUB_ENABLED: "true"
+      AI_VISION_URL: http://host.docker.internal:8001/vision
+      AI_SPEECH_URL: http://host.docker.internal:8001/speech
+      AI_EVALUATION_URL: http://host.docker.internal:8001/answer
+      AI_COMMUNICATION_URL: http://host.docker.internal:8001/communication
+      AI_FOLLOWUP_URL: http://host.docker.internal:8001/followup
+      PYTHON_STUB_ENABLED: "false"
       EVIDENCE_STORAGE_PATH: /app/data/evidence
     volumes:
       - ./data/evidence:/app/data/evidence

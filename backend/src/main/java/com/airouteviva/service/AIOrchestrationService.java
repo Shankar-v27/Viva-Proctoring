@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -79,20 +80,26 @@ public class AIOrchestrationService {
         aiRequest = aiRequestRepository.save(aiRequest);
         eventPublisher.publishAIRequestCreated(sessionId, requestId, aiRequest);
 
-        // 2. Query authoritative Go Router
+        // 2. Query authoritative Go Router (measure routing latency separately from AI inference)
+        boolean cacheableWithGo = workloadType == WorkloadType.ANSWER_EVALUATION
+                || workloadType == WorkloadType.COMMUNICATION_ANALYSIS
+                || workloadType == WorkloadType.FOLLOW_UP_GENERATION;
         GoRouteRequest goReq = new GoRouteRequest(
                 requestId,
                 workloadType.name(),
                 complexity != null ? complexity.name() : null,
                 priority != null ? priority.name() : null,
                 payload,
-                false
+                cacheableWithGo
         );
 
         GoRouteResponse goResp;
+        double routingLatencyMs;
+        long routeStartNs = System.nanoTime();
         try {
             updateStatus(aiRequest, AIRequestStatus.ROUTING);
             goResp = goRouterClient.routeRequest(goReq);
+            routingLatencyMs = Math.round(((System.nanoTime() - routeStartNs) / 1_000_000.0) * 100.0) / 100.0;
         } catch (Exception ex) {
             log.error("Routing failed for requestId={}: {}", requestId, ex.getMessage());
             updateStatus(aiRequest, AIRequestStatus.FAILED);
@@ -128,6 +135,7 @@ public class AIOrchestrationService {
                     Instant.now()
             );
             resourceSnapshotRepository.save(resourceSnapshot);
+            eventPublisher.publishResourceUpdate(sessionId, resourceSnapshot);
         }
 
         // 4. Broadcast routing events
@@ -139,13 +147,23 @@ public class AIOrchestrationService {
             eventPublisher.publishFallbackActivated(sessionId, requestId, goResp.getReasoning());
         }
 
-        // 5. Execute through adapter selected by Go
+        // 5. Execute through adapter selected by Go (measure AI inference latency separately)
         updateStatus(aiRequest, AIRequestStatus.EXECUTING);
         eventPublisher.publishAIRequestStarted(sessionId, requestId, selectedPath);
 
+        Object dispatchPayload = payload;
+        if (selectedPath == ExecutionPath.CACHE
+                && goResp.getExecutionResult() != null
+                && goResp.getExecutionResult().getOutput() != null) {
+            dispatchPayload = Map.of("cachedOutput", goResp.getExecutionResult().getOutput());
+        }
+
         Object executionOutput;
+        double aiInferenceLatencyMs;
+        long inferStartNs = System.nanoTime();
         try {
-            executionOutput = executionDispatcher.dispatch(selectedPath, workloadType, payload);
+            executionOutput = executionDispatcher.dispatch(selectedPath, workloadType, dispatchPayload);
+            aiInferenceLatencyMs = Math.round(((System.nanoTime() - inferStartNs) / 1_000_000.0) * 100.0) / 100.0;
             updateStatus(aiRequest, AIRequestStatus.COMPLETED);
             eventPublisher.publishAIRequestCompleted(sessionId, requestId, executionOutput);
         } catch (Exception ex) {
@@ -154,7 +172,15 @@ public class AIOrchestrationService {
             throw ex;
         }
 
-        return new AIOrchestrationResult(aiRequest, routingDecision, resourceSnapshot, executionOutput, goResp);
+        return new AIOrchestrationResult(
+                aiRequest,
+                routingDecision,
+                resourceSnapshot,
+                executionOutput,
+                goResp,
+                routingLatencyMs,
+                aiInferenceLatencyMs
+        );
     }
 
     @Transactional

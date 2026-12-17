@@ -11,6 +11,8 @@ public class AIOrchestrationResult {
     private ResourceSnapshot resourceSnapshot;
     private Object executionOutput;
     private GoRouteResponse rawGoResponse;
+    private Double routingLatencyMs;
+    private Double aiInferenceLatencyMs;
 
     public AIOrchestrationResult() {
     }
@@ -21,6 +23,20 @@ public class AIOrchestrationResult {
         this.resourceSnapshot = resourceSnapshot;
         this.executionOutput = executionOutput;
         this.rawGoResponse = rawGoResponse;
+    }
+
+    public AIOrchestrationResult(
+            AIRequest aiRequest,
+            RoutingDecision routingDecision,
+            ResourceSnapshot resourceSnapshot,
+            Object executionOutput,
+            GoRouteResponse rawGoResponse,
+            Double routingLatencyMs,
+            Double aiInferenceLatencyMs
+    ) {
+        this(aiRequest, routingDecision, resourceSnapshot, executionOutput, rawGoResponse);
+        this.routingLatencyMs = routingLatencyMs;
+        this.aiInferenceLatencyMs = aiInferenceLatencyMs;
     }
 
     public AIRequest getAiRequest() {
@@ -41,5 +57,21 @@ public class AIOrchestrationResult {
 
     public GoRouteResponse getRawGoResponse() {
         return rawGoResponse;
+    }
+
+    public Double getRoutingLatencyMs() {
+        return routingLatencyMs;
+    }
+
+    public void setRoutingLatencyMs(Double routingLatencyMs) {
+        this.routingLatencyMs = routingLatencyMs;
+    }
+
+    public Double getAiInferenceLatencyMs() {
+        return aiInferenceLatencyMs;
+    }
+
+    public void setAiInferenceLatencyMs(Double aiInferenceLatencyMs) {
+        this.aiInferenceLatencyMs = aiInferenceLatencyMs;
     }
 }

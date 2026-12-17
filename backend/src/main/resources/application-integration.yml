@@ -1,0 +1,23 @@
+# Real end-to-end integration profile: PostgreSQL + Go Router (:8082) + Python FastAPI (:8001), zero stubs
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/viva_proctoring}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      initialization-fail-timeout: 5000
+      connection-timeout: 5000
+
+app:
+  go-router:
+    url: ${GO_ROUTER_URL:http://localhost:8082}
+  python-ai:
+    vision-url: ${AI_VISION_URL:http://localhost:8001/vision}
+    speech-url: ${AI_SPEECH_URL:http://localhost:8001/speech}
+    evaluation-url: ${AI_EVALUATION_URL:http://localhost:8001/answer}
+    communication-url: ${AI_COMMUNICATION_URL:http://localhost:8001/communication}
+    followup-url: ${AI_FOLLOWUP_URL:http://localhost:8001/followup}
+    stub-enabled: false
+    connect-timeout-ms: ${AI_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${AI_READ_TIMEOUT_MS:60000}

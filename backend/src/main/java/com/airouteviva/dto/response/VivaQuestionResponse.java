@@ -1,13 +1,16 @@
 package com.airouteviva.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public class VivaQuestionResponse {
     private String questionId;
     private String sessionId;
     private String questionText;
     private Integer orderNumber;
     private String questionType;
+    private String referenceAnswer;
     private Instant createdAt;
 
     public VivaQuestionResponse() {
@@ -60,6 +63,14 @@ public class VivaQuestionResponse {
 
     public void setQuestionType(String questionType) {
         this.questionType = questionType;
+    }
+
+    public String getReferenceAnswer() {
+        return referenceAnswer;
+    }
+
+    public void setReferenceAnswer(String referenceAnswer) {
+        this.referenceAnswer = referenceAnswer;
     }
 
     public Instant getCreatedAt() {

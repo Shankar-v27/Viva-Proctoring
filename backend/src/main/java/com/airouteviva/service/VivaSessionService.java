@@ -4,8 +4,10 @@ import com.airouteviva.client.python.dto.AnswerEvaluationResponse;
 import com.airouteviva.client.python.dto.SpeechTranscriptionResponse;
 import com.airouteviva.dto.request.CreateQuestionRequest;
 import com.airouteviva.dto.request.CreateSessionRequest;
+import com.airouteviva.dto.request.GenerateFollowUpRequest;
 import com.airouteviva.dto.request.SubmitAnswerRequest;
 import com.airouteviva.dto.response.AIOrchestrationResult;
+import com.airouteviva.dto.response.FollowUpQuestionResponse;
 import com.airouteviva.dto.response.VivaAnswerResponse;
 import com.airouteviva.dto.response.VivaQuestionResponse;
 import com.airouteviva.dto.response.VivaSessionResponse;
@@ -21,24 +23,40 @@ import com.airouteviva.repository.*;
 import com.airouteviva.websocket.VivaEventPublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class VivaSessionService {
 
     private static final Logger log = LoggerFactory.getLogger(VivaSessionService.class);
+    private static final long MAX_AUDIO_BYTES = 25L * 1024 * 1024;
+    private static final Set<String> ALLOWED_AUDIO_MIME_TYPES = Set.of(
+            "audio/wav", "audio/x-wav", "audio/wave", "audio/mpeg", "audio/mp3",
+            "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/ogg", "audio/flac",
+            "audio/webm", "application/octet-stream"
+    );
 
     private final VivaSessionRepository sessionRepository;
     private final VivaQuestionRepository questionRepository;
     private final VivaAnswerRepository answerRepository;
     private final AnswerEvaluationRepository evaluationRepository;
+    private final CommunicationMetricRepository communicationMetricRepository;
     private final StudentRepository studentRepository;
     private final AIOrchestrationService aiOrchestrationService;
     private final VivaEventPublisher eventPublisher;
@@ -48,6 +66,7 @@ public class VivaSessionService {
             VivaQuestionRepository questionRepository,
             VivaAnswerRepository answerRepository,
             AnswerEvaluationRepository evaluationRepository,
+            CommunicationMetricRepository communicationMetricRepository,
             StudentRepository studentRepository,
             AIOrchestrationService aiOrchestrationService,
             VivaEventPublisher eventPublisher
@@ -56,6 +75,7 @@ public class VivaSessionService {
         this.questionRepository = questionRepository;
         this.answerRepository = answerRepository;
         this.evaluationRepository = evaluationRepository;
+        this.communicationMetricRepository = communicationMetricRepository;
         this.studentRepository = studentRepository;
         this.aiOrchestrationService = aiOrchestrationService;
         this.eventPublisher = eventPublisher;
@@ -90,7 +110,8 @@ public class VivaSessionService {
                         sessionId,
                         qReq.getQuestionText(),
                         qReq.getOrderNumber(),
-                        qReq.getQuestionType()
+                        qReq.getQuestionType(),
+                        qReq.getReferenceAnswer()
                 );
                 question = questionRepository.save(question);
                 questionResponses.add(mapQuestion(question));
@@ -158,11 +179,33 @@ public class VivaSessionService {
     }
 
     /**
+     * Multipart Audio Answer Submission Flow:
+     * Validates uploaded audio, encodes bytes in memory (no arbitrary disk paths),
+     * and delegates to submitAnswer() for STT -> Answer Evaluation -> Communication Analysis.
+     */
+    public VivaAnswerResponse submitAudioAnswer(
+            String sessionId,
+            String questionId,
+            MultipartFile audio,
+            String language,
+            String referenceAnswer
+    ) {
+        byte[] audioBytes = validateAudioFile(audio);
+        SubmitAnswerRequest request = new SubmitAnswerRequest();
+        request.setQuestionId(questionId);
+        request.setAudioBase64(Base64.getEncoder().encodeToString(audioBytes));
+        request.setLanguage(language != null && !language.isBlank() ? language.trim() : "en");
+        request.setReferenceAnswer(referenceAnswer);
+        return submitAnswer(sessionId, request);
+    }
+
+    /**
      * Answer Submission Flow (Section 26):
      * 1. Validate session
      * 2. SPEECH_TO_TEXT AI workload if audio exists -> Go router -> Path -> Transcript
      * 3. ANSWER_EVALUATION AI workload -> Go router -> Path -> Evaluation
-     * 4. Persist and return
+     * 4. COMMUNICATION_ANALYSIS AI workload -> Go router -> Path -> CommunicationMetric
+     * 5. Persist and return
      */
     public VivaAnswerResponse submitAnswer(String sessionId, SubmitAnswerRequest request) {
         VivaSession session = sessionRepository.findBySessionId(sessionId)
@@ -175,21 +218,54 @@ public class VivaSessionService {
         VivaQuestion question = questionRepository.findByQuestionId(request.getQuestionId())
                 .orElseThrow(() -> new ResourceNotFoundException("Question not found: " + request.getQuestionId()));
 
-        String transcript = request.getTranscript();
+        if (!sessionId.equals(question.getSessionId())) {
+            throw new ResourceNotFoundException("Question " + request.getQuestionId() + " does not belong to session " + sessionId);
+        }
 
-        // 1. SPEECH_TO_TEXT routing if audio is supplied and transcript is missing
-        if (request.getAudioBase64() != null && !request.getAudioBase64().isBlank()) {
+        String transcript = request.getTranscript();
+        Long resolvedDurationMs = request.getDurationMs();
+        String cleanAudioBase64 = stripDataUriPrefix(request.getAudioBase64());
+
+        // 1. SPEECH_TO_TEXT routing when real audio is supplied
+        if (cleanAudioBase64 != null && !cleanAudioBase64.isBlank()) {
+            decodeAndValidateAudioBase64(cleanAudioBase64);
+            Map<String, Object> sttPayload = new HashMap<>();
+            sttPayload.put("questionId", question.getQuestionId());
+            sttPayload.put("audioBase64", cleanAudioBase64);
+            sttPayload.put("language", request.getLanguage() != null && !request.getLanguage().isBlank() ? request.getLanguage().trim() : "en");
+            if (resolvedDurationMs != null && resolvedDurationMs > 0) {
+                sttPayload.put("durationMs", resolvedDurationMs);
+                sttPayload.put("audioDurationMs", resolvedDurationMs);
+            }
+
             AIOrchestrationResult sttResult = aiOrchestrationService.orchestrateAIRequest(
                     sessionId,
                     WorkloadType.SPEECH_TO_TEXT,
                     Complexity.MEDIUM,
                     Priority.HIGH,
-                    Map.of("questionId", question.getQuestionId(), "audioDurationMs", request.getDurationMs() != null ? request.getDurationMs() : 3000L)
+                    sttPayload
             );
-            if (sttResult.getExecutionOutput() instanceof SpeechTranscriptionResponse sttResp) {
-                transcript = sttResp.getTranscript();
-            } else {
-                transcript = "Speech transcribed through AI router path: " + sttResult.getRoutingDecision().getSelectedPath();
+
+            Object sttOut = sttResult.getExecutionOutput();
+            if (sttOut instanceof SpeechTranscriptionResponse sttResp) {
+                if (sttResp.getTranscript() != null && !sttResp.getTranscript().isBlank()) {
+                    transcript = sttResp.getTranscript();
+                }
+                if ((resolvedDurationMs == null || resolvedDurationMs <= 0) && sttResp.getDurationMs() != null && sttResp.getDurationMs() > 0) {
+                    resolvedDurationMs = sttResp.getDurationMs();
+                }
+            } else if (sttOut instanceof Map<?, ?> sttMap) {
+                String mapTranscript = extractString(sttMap, "transcript", "text");
+                if (mapTranscript != null && !mapTranscript.isBlank()) {
+                    transcript = mapTranscript;
+                }
+                Long mapDur = extractLong(sttMap, "durationMs", "audioDurationMs");
+                if ((resolvedDurationMs == null || resolvedDurationMs <= 0) && mapDur != null && mapDur > 0) {
+                    resolvedDurationMs = mapDur;
+                }
+            }
+            if (transcript == null || transcript.isBlank()) {
+                transcript = "Speech processed via fallback path: " + sttResult.getRoutingDecision().getSelectedPath();
             }
             eventPublisher.publishTranscriptUpdate(sessionId, question.getQuestionId(), transcript);
         }
@@ -203,29 +279,45 @@ public class VivaSessionService {
                 ? request.getAnswerId()
                 : "ANS-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
 
-        VivaAnswer answer = new VivaAnswer(answerId, question.getQuestionId(), transcript, request.getDurationMs());
+        VivaAnswer answer = new VivaAnswer(answerId, question.getQuestionId(), transcript, resolvedDurationMs);
         answer = answerRepository.save(answer);
 
-        // 3. ANSWER_EVALUATION routing
+        // 3. ANSWER_EVALUATION routing with optional reference answer
+        String effectiveReference = (request.getReferenceAnswer() != null && !request.getReferenceAnswer().isBlank())
+                ? request.getReferenceAnswer()
+                : question.getReferenceAnswer();
+
+        Map<String, Object> evalPayload = new HashMap<>();
+        evalPayload.put("questionText", question.getQuestionText());
+        evalPayload.put("studentAnswer", transcript);
+        if (effectiveReference != null && !effectiveReference.isBlank()) {
+            evalPayload.put("referenceAnswer", effectiveReference);
+        }
+
         AIOrchestrationResult evalResult = aiOrchestrationService.orchestrateAIRequest(
                 sessionId,
                 WorkloadType.ANSWER_EVALUATION,
                 Complexity.HIGH,
                 Priority.HIGH,
-                Map.of(
-                        "questionText", question.getQuestionText(),
-                        "studentAnswer", transcript
-                )
+                evalPayload
         );
 
-        Double score = 85.0;
+        Double score = 0.0;
         String evaluationText = "Answer evaluated via " + evalResult.getRoutingDecision().getSelectedPath();
-        String feedbackText = "Demonstrates solid understanding.";
+        String feedbackText = "Evaluation recorded via " + evalResult.getRoutingDecision().getSelectedPath() + ".";
 
-        if (evalResult.getExecutionOutput() instanceof AnswerEvaluationResponse evalResp) {
+        Object evalOut = evalResult.getExecutionOutput();
+        if (evalOut instanceof AnswerEvaluationResponse evalResp) {
             if (evalResp.getSemanticScore() != null) score = evalResp.getSemanticScore();
             if (evalResp.getEvaluation() != null) evaluationText = evalResp.getEvaluation();
             if (evalResp.getFeedback() != null) feedbackText = evalResp.getFeedback();
+        } else if (evalOut instanceof Map<?, ?> evalMap) {
+            Double mapScore = extractDouble(evalMap, "semanticScore", "score");
+            if (mapScore != null) score = mapScore;
+            String mapEval = extractString(evalMap, "evaluation");
+            if (mapEval != null) evaluationText = mapEval;
+            String mapFeedback = extractString(evalMap, "feedback", "status");
+            if (mapFeedback != null) feedbackText = mapFeedback;
         }
 
         String evalId = "EVAL-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
@@ -233,6 +325,32 @@ public class VivaSessionService {
         evaluationRepository.save(answerEvaluation);
 
         eventPublisher.publishAnswerEvaluation(sessionId, answer.getAnswerId(), answerEvaluation);
+
+        // 4. COMMUNICATION_ANALYSIS routing with actual transcript and duration
+        Map<String, Object> commMetricsResponse = null;
+        if (!"No answer provided".equals(transcript)) {
+            Map<String, Object> commPayload = new HashMap<>();
+            commPayload.put("transcript", transcript);
+            if (resolvedDurationMs != null && resolvedDurationMs > 0) {
+                commPayload.put("speakingDurationMs", resolvedDurationMs);
+                commPayload.put("durationMs", resolvedDurationMs);
+            }
+            if (request.getLanguage() != null && !request.getLanguage().isBlank()) {
+                commPayload.put("language", request.getLanguage().trim());
+            }
+
+            AIOrchestrationResult commResult = aiOrchestrationService.orchestrateAIRequest(
+                    sessionId,
+                    WorkloadType.COMMUNICATION_ANALYSIS,
+                    Complexity.LOW,
+                    Priority.MEDIUM,
+                    commPayload
+            );
+
+            if (commResult.getExecutionOutput() instanceof Map<?, ?> commMap) {
+                commMetricsResponse = persistAndBuildCommunicationMetrics(sessionId, commMap);
+            }
+        }
 
         VivaAnswerResponse response = new VivaAnswerResponse(
                 answer.getAnswerId(),
@@ -245,8 +363,120 @@ public class VivaSessionService {
         response.setEvaluation(evaluationText);
         response.setFeedback(feedbackText);
         response.setEvaluationRoutingPath(evalResult.getRoutingDecision().getSelectedPath().name());
+        response.setCommunicationMetrics(commMetricsResponse);
 
         return response;
+    }
+
+    /**
+     * Generates a contextual follow-up question via Go Router -> Python Follow-Up service,
+     * persists it as a FOLLOW_UP question in the session, and returns full provenance.
+     */
+    public FollowUpQuestionResponse generateFollowUp(String sessionId, GenerateFollowUpRequest request) {
+        VivaSession session = sessionRepository.findBySessionId(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Session not found: " + sessionId));
+
+        if (session.getStatus() != SessionStatus.ACTIVE && session.getStatus() != SessionStatus.CREATED) {
+            throw new InvalidSessionStateException("Follow-up questions cannot be generated for a " + session.getStatus() + " session");
+        }
+
+        List<VivaQuestion> existingQuestions = questionRepository.findBySessionIdOrderByOrderNumberAsc(sessionId);
+        VivaQuestion anchorQuestion = null;
+        if (request != null && request.getQuestionId() != null && !request.getQuestionId().isBlank()) {
+            anchorQuestion = questionRepository.findByQuestionId(request.getQuestionId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Question not found: " + request.getQuestionId()));
+        } else if (!existingQuestions.isEmpty()) {
+            anchorQuestion = existingQuestions.get(existingQuestions.size() - 1);
+        }
+
+        String questionText = (request != null && request.getQuestionText() != null && !request.getQuestionText().isBlank())
+                ? request.getQuestionText().trim()
+                : (anchorQuestion != null ? anchorQuestion.getQuestionText() : "Explain a core concept in " + session.getTopic() + ".");
+
+        String studentAnswer = (request != null && request.getStudentAnswer() != null && !request.getStudentAnswer().isBlank())
+                ? request.getStudentAnswer().trim()
+                : null;
+        if (studentAnswer == null && anchorQuestion != null) {
+            studentAnswer = answerRepository.findByQuestionId(anchorQuestion.getQuestionId())
+                    .map(VivaAnswer::getTranscript)
+                    .orElse(null);
+        }
+
+        String topic = (request != null && request.getTopic() != null && !request.getTopic().isBlank())
+                ? request.getTopic().trim()
+                : session.getTopic();
+
+        int nextOrder = existingQuestions.stream()
+                .mapToInt(VivaQuestion::getOrderNumber)
+                .max()
+                .orElse(0) + 1;
+
+        Map<String, Object> followupPayload = new HashMap<>();
+        followupPayload.put("question", questionText);
+        if (studentAnswer != null && !studentAnswer.isBlank()) {
+            followupPayload.put("studentAnswer", studentAnswer);
+        }
+        followupPayload.put("topic", topic);
+        followupPayload.put("orderNumber", nextOrder);
+        if (request != null && request.getDepth() != null && !request.getDepth().isBlank()) {
+            followupPayload.put("depth", request.getDepth().trim());
+        }
+
+        AIOrchestrationResult aiResult = aiOrchestrationService.orchestrateAIRequest(
+                sessionId,
+                WorkloadType.FOLLOW_UP_GENERATION,
+                Complexity.MEDIUM,
+                Priority.LOW,
+                followupPayload
+        );
+
+        String generatedText = "Can you explain the trade-offs and edge cases of what you just described in " + topic + "?";
+        String source = aiResult.getRoutingDecision().getSelectedPath().name();
+        String model = null;
+        String device = null;
+        String fallbackReason = null;
+        Double processingTimeMs = null;
+
+        if (aiResult.getExecutionOutput() instanceof Map<?, ?> map) {
+            String q = extractString(map, "question", "questionText");
+            if (q != null && !q.isBlank()) {
+                generatedText = q;
+            }
+            String s = extractString(map, "source");
+            if (s != null && !s.isBlank()) {
+                source = s;
+            }
+            model = extractString(map, "model");
+            device = extractString(map, "device");
+            fallbackReason = extractString(map, "fallbackReason");
+            processingTimeMs = extractDouble(map, "processingTimeMs");
+        }
+
+        String followUpId = "Q-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+        VivaQuestion savedQuestion = new VivaQuestion(
+                followUpId,
+                sessionId,
+                generatedText,
+                nextOrder,
+                "FOLLOW_UP"
+        );
+        savedQuestion = questionRepository.save(savedQuestion);
+
+        FollowUpQuestionResponse resp = new FollowUpQuestionResponse(
+                savedQuestion.getQuestionId(),
+                savedQuestion.getSessionId(),
+                savedQuestion.getQuestionText(),
+                savedQuestion.getOrderNumber(),
+                savedQuestion.getQuestionType(),
+                savedQuestion.getCreatedAt()
+        );
+        resp.setSource(source);
+        resp.setRoutingPath(aiResult.getRoutingDecision().getSelectedPath().name());
+        resp.setModel(model);
+        resp.setDevice(device);
+        resp.setFallbackReason(fallbackReason);
+        resp.setProcessingTimeMs(processingTimeMs);
+        return resp;
     }
 
     @Transactional(readOnly = true)
@@ -288,7 +518,7 @@ public class VivaSessionService {
     }
 
     private VivaQuestionResponse mapQuestion(VivaQuestion question) {
-        return new VivaQuestionResponse(
+        VivaQuestionResponse resp = new VivaQuestionResponse(
                 question.getQuestionId(),
                 question.getSessionId(),
                 question.getQuestionText(),
@@ -296,5 +526,163 @@ public class VivaSessionService {
                 question.getQuestionType(),
                 question.getCreatedAt()
         );
+        resp.setReferenceAnswer(question.getReferenceAnswer());
+        return resp;
+    }
+
+    private Map<String, Object> persistAndBuildCommunicationMetrics(String sessionId, Map<?, ?> commMap) {
+        Long speakingDurationMs = extractLong(commMap, "speakingDurationMs");
+        Integer wordCount = extractInteger(commMap, "wordCount");
+        Double wordsPerMinute = extractDouble(commMap, "wordsPerMinute");
+        Integer fillerWordCount = extractInteger(commMap, "fillerWordCount");
+        Integer pauseCount = extractInteger(commMap, "pauseCount");
+
+        Map<String, Object> metricsOut = new LinkedHashMap<>();
+        commMap.forEach((k, v) -> {
+            if (k != null && v != null) {
+                metricsOut.put(String.valueOf(k), v);
+            }
+        });
+
+        if (wordCount != null && speakingDurationMs != null) {
+            int safeFiller = fillerWordCount != null ? fillerWordCount : 0;
+            int safePause = pauseCount != null ? pauseCount : 0;
+            double safeWpm = wordsPerMinute != null ? wordsPerMinute : 0.0;
+
+            CommunicationMetric entity = communicationMetricRepository.findBySessionId(sessionId).orElse(null);
+            if (entity == null) {
+                entity = new CommunicationMetric(sessionId, speakingDurationMs, wordCount, safeWpm, safeFiller, safePause);
+            } else {
+                long totalDur = (entity.getSpeakingDurationMs() != null ? entity.getSpeakingDurationMs() : 0L) + speakingDurationMs;
+                int totalWords = (entity.getWordCount() != null ? entity.getWordCount() : 0) + wordCount;
+                int totalFiller = (entity.getFillerWordCount() != null ? entity.getFillerWordCount() : 0) + safeFiller;
+                int totalPauses = (entity.getPauseCount() != null ? entity.getPauseCount() : 0) + safePause;
+                double combinedWpm = totalDur > 0
+                        ? Math.round((totalWords / (totalDur / 60000.0)) * 100.0) / 100.0
+                        : safeWpm;
+                entity.setSpeakingDurationMs(totalDur);
+                entity.setWordCount(totalWords);
+                entity.setWordsPerMinute(combinedWpm);
+                entity.setFillerWordCount(totalFiller);
+                entity.setPauseCount(totalPauses);
+            }
+            communicationMetricRepository.save(entity);
+        }
+
+        return metricsOut;
+    }
+
+    private byte[] validateAudioFile(MultipartFile audio) {
+        if (audio == null || audio.isEmpty()) {
+            throw new IllegalArgumentException("audio file must not be empty");
+        }
+        if (audio.getSize() > MAX_AUDIO_BYTES) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "audio file exceeds 25 MB limit");
+        }
+        String contentType = audio.getContentType();
+        if (contentType != null && !contentType.isBlank()) {
+            String normalized = contentType.split(";")[0].trim().toLowerCase(Locale.ROOT);
+            if (!ALLOWED_AUDIO_MIME_TYPES.contains(normalized)) {
+                throw new IllegalArgumentException("Unsupported audio content type: " + normalized);
+            }
+        }
+        String originalName = audio.getOriginalFilename();
+        if (originalName != null && !originalName.isBlank()) {
+            String lower = originalName.toLowerCase(Locale.ROOT);
+            boolean validExt = lower.endsWith(".wav") || lower.endsWith(".mp3") || lower.endsWith(".m4a")
+                    || lower.endsWith(".ogg") || lower.endsWith(".flac") || lower.endsWith(".webm");
+            if (!validExt) {
+                throw new IllegalArgumentException("Unsupported audio file extension");
+            }
+        }
+        try {
+            byte[] bytes = audio.getBytes();
+            if (bytes.length == 0) {
+                throw new IllegalArgumentException("audio file is empty");
+            }
+            if (bytes.length > MAX_AUDIO_BYTES) {
+                throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "audio file exceeds 25 MB limit");
+            }
+            return bytes;
+        } catch (IOException ex) {
+            throw new IllegalArgumentException("Could not read uploaded audio file");
+        }
+    }
+
+    private String stripDataUriPrefix(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("data:") && trimmed.contains(",")) {
+            return trimmed.substring(trimmed.indexOf(',') + 1).trim();
+        }
+        return trimmed;
+    }
+
+    private void decodeAndValidateAudioBase64(String cleanBase64) {
+        byte[] decoded;
+        try {
+            decoded = Base64.getDecoder().decode(cleanBase64);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Invalid base64 encoding for audioBase64");
+        }
+        if (decoded.length == 0) {
+            throw new IllegalArgumentException("audioBase64 decoded to 0 bytes");
+        }
+        if (decoded.length > MAX_AUDIO_BYTES) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "audioBase64 exceeds 25 MB limit");
+        }
+    }
+
+    private String extractString(Map<?, ?> map, String... keys) {
+        for (String key : keys) {
+            Object val = map.get(key);
+            if (val != null) {
+                String s = String.valueOf(val).trim();
+                if (!s.isEmpty()) return s;
+            }
+        }
+        return null;
+    }
+
+    private Long extractLong(Map<?, ?> map, String... keys) {
+        for (String key : keys) {
+            Object val = map.get(key);
+            if (val instanceof Number n) return n.longValue();
+            if (val != null) {
+                try {
+                    return Long.parseLong(String.valueOf(val).trim());
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    private Integer extractInteger(Map<?, ?> map, String... keys) {
+        for (String key : keys) {
+            Object val = map.get(key);
+            if (val instanceof Number n) return n.intValue();
+            if (val != null) {
+                try {
+                    return Integer.parseInt(String.valueOf(val).trim());
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    private Double extractDouble(Map<?, ?> map, String... keys) {
+        for (String key : keys) {
+            Object val = map.get(key);
+            if (val instanceof Number n) return n.doubleValue();
+            if (val != null) {
+                try {
+                    return Double.parseDouble(String.valueOf(val).trim());
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return null;
     }
 }
