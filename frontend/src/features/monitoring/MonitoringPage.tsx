@@ -234,7 +234,7 @@ export const MonitoringPage: React.FC = () => {
                     </div>
                     <span className="font-mono text-[11px] text-muted">{formatTimestamp(ev.timestamp)}</span>
                   </div>
-                  {ev.payload && (
+                  {ev.payload !== null && ev.payload !== undefined && (
                     <pre className="text-[11px] font-mono text-muted bg-surface/80 rounded-lg p-2 overflow-x-auto max-h-28">
                       {typeof ev.payload === 'string' ? ev.payload : JSON.stringify(ev.payload, null, 2)}
                     </pre>

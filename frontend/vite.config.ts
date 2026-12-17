@@ -1,6 +1,10 @@
-import { defineConfig } from 'vitest/config';
+import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import path from 'node:path';
+
+const srcPath = decodeURIComponent(new URL('./src', import.meta.url).pathname).replace(
+  /^\/([A-Za-z]:)/,
+  '$1'
+);
 
 export default defineConfig({
   plugins: [react()],
@@ -9,7 +13,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      '@': srcPath,
     },
   },
   server: {
@@ -34,11 +38,5 @@ export default defineConfig({
         rewrite: (p) => p.replace(/^\/ai-proxy/, ''),
       },
     },
-  },
-  test: {
-    environment: 'jsdom',
-    globals: true,
-    setupFiles: './src/test/setup.ts',
-    css: false,
   },
 });

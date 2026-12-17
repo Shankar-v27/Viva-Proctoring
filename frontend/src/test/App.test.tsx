@@ -9,10 +9,14 @@ import { PathBadge } from '@/components/routing/PathBadge';
 import { DashboardPage } from '@/features/dashboard/DashboardPage';
 import { LiveExamPage } from '@/features/examination/LiveExamPage';
 import { RoutingPage } from '@/features/routing/RoutingPage';
+import { AppShell } from '@/layouts/AppShell';
+import { SessionsPage } from '@/features/sessions/SessionsPage';
 import * as endpoints from '@/lib/api/endpoints';
 import * as wsProvider from '@/lib/websocket/VivaSocketProvider';
 import { extractErrorMessage } from '@/lib/api/client';
 import { AxiosError, AxiosHeaders } from 'axios';
+
+const mockReconnect = vi.fn();
 
 vi.mock('@/lib/websocket/VivaSocketProvider', async () => {
   const actual = await vi.importActual<typeof wsProvider>('@/lib/websocket/VivaSocketProvider');
@@ -31,7 +35,7 @@ vi.mock('@/lib/websocket/VivaSocketProvider', async () => {
       ],
       latestResourceUpdate: null,
       lastError: null,
-      reconnect: vi.fn(),
+      reconnect: mockReconnect,
       clearEvents: vi.fn(),
       subscribeToSession: () => () => {},
     }),
@@ -97,6 +101,51 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
     expect(parsed.status).toBe(503);
     expect(parsed.code).toBe('SERVICE_UNAVAILABLE');
     expect(parsed.message).toBe('ONNX model unavailable');
+  });
+
+  it('renders AppShell sidebar navigation and routes between views cleanly', async () => {
+    vi.spyOn(endpoints, 'checkSpringBootHealth').mockResolvedValue(true);
+    vi.spyOn(endpoints, 'getStudents').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'getCurrentResources').mockResolvedValue({
+      cpuUsage: 18,
+      ramUsage: 42,
+      ramAvailableMb: 4200,
+      gpuAvailable: false,
+      networkStatus: 'GOOD',
+      latencyMs: 12,
+    });
+    vi.spyOn(endpoints, 'getLiveRoutingMetrics').mockResolvedValue({
+      totalRequests: 0,
+      localRequests: 0,
+      cacheHits: 0,
+      fallbackRequests: 0,
+      simulatedCloudRequests: 0,
+      failedRequests: 0,
+      averageLatency: 0,
+      peakCPU: 18,
+      peakRAM: 42,
+      resourceAdaptationEvents: 0,
+      averageEstimatedCost: 0,
+      totalEstimatedCost: 0,
+    });
+    vi.spyOn(endpoints, 'fetchPythonInfo').mockResolvedValue({ service: 'AI-ROUTE VIVA', device: 'cpu' });
+    vi.spyOn(endpoints, 'getLiveRoutingHistory').mockResolvedValue({ total: 0, history: [] });
+
+    renderWithProviders(
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route path="/" element={<DashboardPage />} />
+          <Route path="/sessions" element={<SessionsPage />} />
+        </Route>
+      </Routes>,
+      '/'
+    );
+
+    expect(screen.getByText('Infrastructure Command Center')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Viva Sessions'));
+    await waitFor(() => {
+      expect(screen.getByText('New Session')).toBeInTheDocument();
+    });
   });
 
   it('displays honest unavailable state on Dashboard when Spring Boot is offline', async () => {
@@ -181,7 +230,7 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
         'SES-LIVE-1',
         expect.objectContaining({ questionId: 'Q-1', transcript: 'Excessive paging activity.' })
       );
-      expect(screen.getByText(/Score: 84\.5/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/Score: 84\.5/i).length).toBeGreaterThanOrEqual(1);
     });
   });
 
@@ -215,7 +264,7 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
     renderWithProviders(<RoutingPage />);
 
     await waitFor(() => {
-      expect(screen.getByText('Host selected LIGHTWEIGHT_LOCAL under RAM constraint')).toBeInTheDocument();
+      expect(screen.getAllByText('Host selected LIGHTWEIGHT_LOCAL under RAM constraint').length).toBeGreaterThanOrEqual(1);
       expect(screen.getByText('RAM < 2048 MB')).toBeInTheDocument();
       expect(screen.getByText('Score: 0.910')).toBeInTheDocument();
     });

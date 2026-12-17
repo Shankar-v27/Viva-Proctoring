@@ -73,6 +73,17 @@ export const LiveExamPage: React.FC = () => {
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
+  const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!recordedBlob) {
+      setRecordedAudioUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(recordedBlob);
+    setRecordedAudioUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [recordedBlob]);
 
   const sessionQuery = useQuery({
     queryKey: ['session', sessionId],
@@ -545,8 +556,8 @@ export const LiveExamPage: React.FC = () => {
                   )}
                 </div>
 
-                {recordedBlob && !recording && (
-                  <audio controls src={URL.createObjectURL(recordedBlob)} className="w-full h-9" />
+                {recordedAudioUrl && !recording && (
+                  <audio controls src={recordedAudioUrl} className="w-full h-9" />
                 )}
               </div>
             ) : (
