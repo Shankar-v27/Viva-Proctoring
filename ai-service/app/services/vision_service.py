@@ -114,7 +114,14 @@ class VisionService:
         def _loader() -> Any:
             import onnxruntime as ort
 
-            return ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+            opts = ort.SessionOptions()
+            opts.intra_op_num_threads = 1
+            opts.inter_op_num_threads = 1
+            return ort.InferenceSession(
+                str(onnx_path),
+                sess_options=opts,
+                providers=["CPUExecutionProvider"],
+            )
 
         return self.registry.get_or_load(
             "vision_object_onnx",

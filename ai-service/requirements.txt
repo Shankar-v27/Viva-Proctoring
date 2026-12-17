@@ -1,5 +1,6 @@
 fastapi==0.115.5
-uvicorn[standard]==0.32.0
+# Use uvicorn with h11 (avoid uvicorn[standard]/httptools which rejects Java 21 HttpClient h2c upgrades)
+uvicorn==0.32.0
 pydantic==2.9.2
 pydantic-settings>=2.6.0
 python-multipart==0.0.17

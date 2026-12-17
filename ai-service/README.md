@@ -124,8 +124,10 @@ Optional: place `yolox_nano.onnx` inside `ai-service/models/yolox_nano.onnx` (or
 
 ```bash
 cd ai-service
-uvicorn app.main:app --host 0.0.0.0 --port 8001
+uvicorn app.main:app --host 0.0.0.0 --port 8001 --http h11
 ```
+
+> Note: `--http h11` ensures clean interoperability with Spring Boot's Java 21 `RestClient` (`HttpClient` `h2c` upgrade headers) even if `httptools` is installed globally.
 
 To connect the Spring Boot control plane to this Python AI service:
 ```bash

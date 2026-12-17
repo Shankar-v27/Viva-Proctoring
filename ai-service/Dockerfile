@@ -27,4 +27,4 @@ VOLUME ["/app/models"]
 
 EXPOSE 8001
 
-CMD ["sh", "-c", "uvicorn app.main:app --host ${HOST} --port ${PORT}"]
+CMD ["sh", "-c", "uvicorn app.main:app --host ${HOST} --port ${PORT} --http h11"]
