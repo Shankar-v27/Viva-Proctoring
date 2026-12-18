@@ -269,4 +269,49 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
       expect(screen.getByText('Score: 0.910')).toBeInTheDocument();
     });
   });
+
+  it('confirms and deletes a viva session and removes it from localStorage registry', async () => {
+    window.localStorage.setItem('airoute_viva_known_sessions_v1', JSON.stringify(['SES-DEL-UI-1']));
+
+    vi.spyOn(endpoints, 'getSession').mockResolvedValue({
+      sessionId: 'SES-DEL-UI-1',
+      studentId: 'STU-DEL-UI',
+      topic: 'Computer Networks',
+      status: 'CREATED',
+      startedAt: null,
+      endedAt: null,
+      createdAt: new Date().toISOString(),
+      questions: [
+        {
+          questionId: 'Q-DEL-1',
+          sessionId: 'SES-DEL-UI-1',
+          questionText: 'Explain TCP congestion control.',
+          orderNumber: 1,
+          questionType: 'STANDARD',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+    const deleteSpy = vi.spyOn(endpoints, 'deleteSession').mockResolvedValue(undefined);
+
+    renderWithProviders(<SessionsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('SES-DEL-UI-1')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete SES-DEL-UI-1' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Delete Viva Session')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Session' }));
+
+    await waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledWith('SES-DEL-UI-1');
+    });
+
+    expect(JSON.parse(window.localStorage.getItem('airoute_viva_known_sessions_v1') || '[]')).toEqual([]);
+  });
 });

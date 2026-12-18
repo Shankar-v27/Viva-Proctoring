@@ -97,4 +97,11 @@ public class VivaSessionController {
     public ResponseEntity<List<VivaAnswerResponse>> getAnswers(@PathVariable String sessionId) {
         return ResponseEntity.ok(sessionService.getAnswers(sessionId));
     }
+
+    @DeleteMapping("/{sessionId}")
+    @Operation(summary = "Delete viva session", description = "Deletes a viva session and all associated questions, answers, evaluations, AI requests, routing records, proctoring events, reports, and stored evidence files")
+    public ResponseEntity<Void> deleteSession(@PathVariable String sessionId) {
+        sessionService.deleteSession(sessionId);
+        return ResponseEntity.noContent().build();
+    }
 }

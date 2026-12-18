@@ -92,6 +92,10 @@ export async function completeSession(sessionId: string): Promise<VivaSessionRes
   return data;
 }
 
+export async function deleteSession(sessionId: string): Promise<void> {
+  await apiClient.delete(`/api/viva/sessions/${encodeURIComponent(sessionId)}`);
+}
+
 export async function getSessionQuestions(sessionId: string): Promise<VivaQuestionResponse[]> {
   const { data } = await apiClient.get<VivaQuestionResponse[]>(`/api/viva/sessions/${encodeURIComponent(sessionId)}/questions`);
   return data;

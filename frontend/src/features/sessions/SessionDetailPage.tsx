@@ -12,6 +12,7 @@ import {
   Play,
   ShieldAlert,
   Sparkles,
+  Trash2,
   Video,
 } from 'lucide-react';
 import {
@@ -27,12 +28,14 @@ import {
   startSession,
 } from '@/lib/api/endpoints';
 import { registerKnownSessionId } from '@/lib/sessionRegistry';
+import { useDeleteSession } from '@/hooks/useDeleteSession';
 import { useVivaSocket } from '@/lib/websocket/VivaSocketProvider';
 import { useToast } from '@/hooks/useToast';
 import { extractErrorMessage } from '@/lib/api/client';
 import { Badge, EmptyState, Panel, SkeletonBlock, UnavailableNotice } from '@/components/ui/Primitives';
 import { PathBadge } from '@/components/routing/PathBadge';
 import { SessionStatusBadge, SeverityBadge } from '@/components/ui/SessionStatusBadge';
+import { ConfirmDeleteSessionModal } from './ConfirmDeleteSessionModal';
 import { cn, formatDateTime, formatDurationMs, formatMs, formatTimestamp } from '@/utils/cn';
 import type { VivaWebSocketEvent } from '@/types/api';
 
@@ -47,6 +50,12 @@ export const SessionDetailPage: React.FC = () => {
 
   const [tab, setTab] = useState<TabKey>('qa');
   const [sessionEvents, setSessionEvents] = useState<VivaWebSocketEvent[]>([]);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+
+  const deleteMut = useDeleteSession(() => {
+    setDeleteConfirmOpen(false);
+    navigate('/sessions');
+  });
 
   useEffect(() => {
     if (!sessionId) return;
@@ -208,6 +217,14 @@ export const SessionDetailPage: React.FC = () => {
               View Final Report
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setDeleteConfirmOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 px-3.5 py-2 text-xs font-medium transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Delete Session
+          </button>
         </div>
       </Panel>
 
@@ -432,6 +449,14 @@ export const SessionDetailPage: React.FC = () => {
           )}
         </Panel>
       )}
+      <ConfirmDeleteSessionModal
+        open={deleteConfirmOpen}
+        sessionId={session.sessionId}
+        topic={session.topic}
+        isDeleting={deleteMut.isPending}
+        onCancel={() => setDeleteConfirmOpen(false)}
+        onConfirm={() => deleteMut.mutate(session.sessionId)}
+      />
     </motion.div>
   );
 };

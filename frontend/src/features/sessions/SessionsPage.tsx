@@ -10,16 +10,20 @@ import {
   Play,
   Plus,
   Search,
+  Trash2,
   Video,
 } from 'lucide-react';
 import { getSession, startSession } from '@/lib/api/endpoints';
 import { useKnownSessions } from '@/hooks/useKnownSessions';
+import { useDeleteSession } from '@/hooks/useDeleteSession';
 import { useToast } from '@/hooks/useToast';
 import { extractErrorMessage } from '@/lib/api/client';
 import { EmptyState, Panel, SkeletonBlock, UnavailableNotice } from '@/components/ui/Primitives';
 import { SessionStatusBadge } from '@/components/ui/SessionStatusBadge';
 import { CreateSessionModal } from './CreateSessionModal';
+import { ConfirmDeleteSessionModal } from './ConfirmDeleteSessionModal';
 import { cn, formatDateTime, formatDurationMs } from '@/utils/cn';
+import type { VivaSessionResponse } from '@/types/api';
 
 type StatusFilter = 'ALL' | 'CREATED' | 'ACTIVE' | 'COMPLETED' | 'CANCELLED';
 
@@ -33,6 +37,11 @@ export const SessionsPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [lookupId, setLookupId] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<VivaSessionResponse | null>(null);
+
+  const deleteMutation = useDeleteSession(() => {
+    setDeleteTarget(null);
+  });
 
   const startMutation = useMutation({
     mutationFn: (sessionId: string) => startSession(sessionId),
@@ -253,6 +262,15 @@ export const SessionsPage: React.FC = () => {
                               Report
                             </Link>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(s)}
+                            aria-label={`Delete ${s.sessionId}`}
+                            className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-[11px] font-medium text-rose-200 transition-colors"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Delete
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -268,6 +286,17 @@ export const SessionsPage: React.FC = () => {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         onCreated={(id) => navigate(`/sessions/${id}`)}
+      />
+
+      <ConfirmDeleteSessionModal
+        open={Boolean(deleteTarget)}
+        sessionId={deleteTarget?.sessionId ?? null}
+        topic={deleteTarget?.topic}
+        isDeleting={deleteMutation.isPending}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget.sessionId);
+        }}
       />
     </motion.div>
   );

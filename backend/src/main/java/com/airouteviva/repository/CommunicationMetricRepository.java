@@ -9,4 +9,5 @@ import java.util.Optional;
 @Repository
 public interface CommunicationMetricRepository extends JpaRepository<CommunicationMetric, Long> {
     Optional<CommunicationMetric> findBySessionId(String sessionId);
+    void deleteBySessionId(String sessionId);
 }

@@ -23,6 +23,7 @@ import com.airouteviva.repository.*;
 import com.airouteviva.websocket.VivaEventPublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,9 +31,13 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,11 +45,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 @Service
 public class VivaSessionService {
 
     private static final Logger log = LoggerFactory.getLogger(VivaSessionService.class);
+    private static final Pattern SAFE_SESSION_ID = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
     private static final long MAX_AUDIO_BYTES = 25L * 1024 * 1024;
     private static final Set<String> ALLOWED_AUDIO_MIME_TYPES = Set.of(
             "audio/wav", "audio/x-wav", "audio/wave", "audio/mpeg", "audio/mp3",
@@ -57,9 +65,16 @@ public class VivaSessionService {
     private final VivaAnswerRepository answerRepository;
     private final AnswerEvaluationRepository evaluationRepository;
     private final CommunicationMetricRepository communicationMetricRepository;
+    private final ProctoringEventRepository proctoringEventRepository;
+    private final EvidenceRepository evidenceRepository;
+    private final AIRequestRepository aiRequestRepository;
+    private final RoutingDecisionRepository routingDecisionRepository;
+    private final ResourceSnapshotRepository resourceSnapshotRepository;
+    private final VivaReportRepository reportRepository;
     private final StudentRepository studentRepository;
     private final AIOrchestrationService aiOrchestrationService;
     private final VivaEventPublisher eventPublisher;
+    private final String evidenceStoragePath;
 
     public VivaSessionService(
             VivaSessionRepository sessionRepository,
@@ -67,18 +82,32 @@ public class VivaSessionService {
             VivaAnswerRepository answerRepository,
             AnswerEvaluationRepository evaluationRepository,
             CommunicationMetricRepository communicationMetricRepository,
+            ProctoringEventRepository proctoringEventRepository,
+            EvidenceRepository evidenceRepository,
+            AIRequestRepository aiRequestRepository,
+            RoutingDecisionRepository routingDecisionRepository,
+            ResourceSnapshotRepository resourceSnapshotRepository,
+            VivaReportRepository reportRepository,
             StudentRepository studentRepository,
             AIOrchestrationService aiOrchestrationService,
-            VivaEventPublisher eventPublisher
+            VivaEventPublisher eventPublisher,
+            @Value("${app.evidence.storage-path:./data/evidence}") String evidenceStoragePath
     ) {
         this.sessionRepository = sessionRepository;
         this.questionRepository = questionRepository;
         this.answerRepository = answerRepository;
         this.evaluationRepository = evaluationRepository;
         this.communicationMetricRepository = communicationMetricRepository;
+        this.proctoringEventRepository = proctoringEventRepository;
+        this.evidenceRepository = evidenceRepository;
+        this.aiRequestRepository = aiRequestRepository;
+        this.routingDecisionRepository = routingDecisionRepository;
+        this.resourceSnapshotRepository = resourceSnapshotRepository;
+        this.reportRepository = reportRepository;
         this.studentRepository = studentRepository;
         this.aiOrchestrationService = aiOrchestrationService;
         this.eventPublisher = eventPublisher;
+        this.evidenceStoragePath = evidenceStoragePath;
     }
 
     @Transactional
@@ -169,6 +198,103 @@ public class VivaSessionService {
         eventPublisher.publishVivaCompleted(sessionId, "Viva session completed successfully");
 
         return mapSession(session, getQuestions(sessionId));
+    }
+
+    /**
+     * Deletes a viva session and all dependent records (questions, answers, evaluations,
+     * communication metrics, proctoring events, evidence rows/files, AI requests,
+     * routing decisions, resource snapshots, and generated reports).
+     */
+    @Transactional
+    public void deleteSession(String sessionId) {
+        VivaSession session = sessionRepository.findBySessionId(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Session not found: " + sessionId));
+
+        List<VivaQuestion> questions = questionRepository.findBySessionIdOrderByOrderNumberAsc(sessionId);
+        List<String> questionIds = questions.stream().map(VivaQuestion::getQuestionId).toList();
+        if (!questionIds.isEmpty()) {
+            List<VivaAnswer> answers = answerRepository.findByQuestionIdIn(questionIds);
+            List<String> answerIds = answers.stream().map(VivaAnswer::getAnswerId).toList();
+            if (!answerIds.isEmpty()) {
+                List<AnswerEvaluation> evaluations = evaluationRepository.findByAnswerIdIn(answerIds);
+                if (!evaluations.isEmpty()) {
+                    evaluationRepository.deleteAll(evaluations);
+                }
+            }
+            if (!answers.isEmpty()) {
+                answerRepository.deleteAll(answers);
+            }
+            questionRepository.deleteAll(questions);
+        }
+
+        communicationMetricRepository.deleteBySessionId(sessionId);
+
+        List<ProctoringEvent> proctoringEvents = proctoringEventRepository.findBySessionIdOrderByTimestampAsc(sessionId);
+        if (!proctoringEvents.isEmpty()) {
+            proctoringEventRepository.deleteAll(proctoringEvents);
+        }
+
+        List<Evidence> evidenceList = evidenceRepository.findBySessionIdOrderByTimestampAsc(sessionId);
+        List<String> evidenceFilePaths = evidenceList.stream()
+                .map(Evidence::getFilePath)
+                .filter(p -> p != null && !p.isBlank())
+                .toList();
+        if (!evidenceList.isEmpty()) {
+            evidenceRepository.deleteAll(evidenceList);
+        }
+
+        List<AIRequest> aiRequests = aiRequestRepository.findBySessionIdOrderByCreatedAtAsc(sessionId);
+        List<String> requestIds = aiRequests.stream().map(AIRequest::getRequestId).toList();
+        if (!requestIds.isEmpty()) {
+            List<RoutingDecision> routingDecisions = routingDecisionRepository.findByRequestIdIn(requestIds);
+            if (!routingDecisions.isEmpty()) {
+                routingDecisionRepository.deleteAll(routingDecisions);
+            }
+            List<ResourceSnapshot> snapshots = resourceSnapshotRepository.findByRequestIdInOrderByTimestampAsc(requestIds);
+            if (!snapshots.isEmpty()) {
+                resourceSnapshotRepository.deleteAll(snapshots);
+            }
+            aiRequestRepository.deleteAll(aiRequests);
+        }
+
+        reportRepository.findBySessionId(sessionId).ifPresent(reportRepository::delete);
+
+        sessionRepository.delete(session);
+        sessionRepository.flush();
+
+        deleteEvidenceFilesQuietly(sessionId, evidenceFilePaths);
+        log.info("Deleted viva session and associated records: {}", sessionId);
+    }
+
+    private void deleteEvidenceFilesQuietly(String sessionId, List<String> filePaths) {
+        Path baseDir = Paths.get(evidenceStoragePath).toAbsolutePath().normalize();
+        for (String rawPath : filePaths) {
+            try {
+                Path target = Paths.get(rawPath).toAbsolutePath().normalize();
+                if (target.startsWith(baseDir)) {
+                    Files.deleteIfExists(target);
+                }
+            } catch (Exception ex) {
+                log.warn("Failed to remove evidence file {} for session {}: {}", rawPath, sessionId, ex.getMessage());
+            }
+        }
+        if (sessionId == null || !SAFE_SESSION_ID.matcher(sessionId).matches()) {
+            return;
+        }
+        Path sessionDir = baseDir.resolve(sessionId).normalize();
+        if (sessionDir.startsWith(baseDir) && Files.isDirectory(sessionDir)) {
+            try (Stream<Path> walk = Files.walk(sessionDir)) {
+                walk.sorted(Comparator.reverseOrder()).forEach(path -> {
+                    try {
+                        Files.deleteIfExists(path);
+                    } catch (IOException ex) {
+                        log.warn("Failed to clean evidence path {} for session {}: {}", path, sessionId, ex.getMessage());
+                    }
+                });
+            } catch (IOException ex) {
+                log.warn("Failed to traverse evidence directory for session {}: {}", sessionId, ex.getMessage());
+            }
+        }
     }
 
     @Transactional(readOnly = true)

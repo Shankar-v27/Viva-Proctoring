@@ -20,10 +20,18 @@ import com.airouteviva.entity.Evidence;
 import com.airouteviva.entity.VivaQuestion;
 import com.airouteviva.entity.enums.ExecutionPath;
 import com.airouteviva.entity.enums.WorkloadType;
+import com.airouteviva.repository.AIRequestRepository;
 import com.airouteviva.repository.CommunicationMetricRepository;
 import com.airouteviva.repository.EvidenceRepository;
+import com.airouteviva.repository.ProctoringEventRepository;
+import com.airouteviva.repository.ResourceSnapshotRepository;
+import com.airouteviva.repository.RoutingDecisionRepository;
+import com.airouteviva.repository.VivaAnswerRepository;
 import com.airouteviva.repository.VivaQuestionRepository;
+import com.airouteviva.repository.VivaReportRepository;
+import com.airouteviva.repository.VivaSessionRepository;
 import com.airouteviva.service.StudentService;
+import com.airouteviva.service.VivaReportService;
 import com.airouteviva.service.VivaSessionService;
 import com.airouteviva.websocket.VivaEventPublisher;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +51,9 @@ import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -50,6 +61,8 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -80,6 +93,30 @@ class BackendIntegrationHardeningTest {
 
     @Autowired
     private VivaQuestionRepository questionRepository;
+
+    @Autowired
+    private VivaSessionRepository sessionRepository;
+
+    @Autowired
+    private VivaAnswerRepository answerRepository;
+
+    @Autowired
+    private ProctoringEventRepository proctoringEventRepository;
+
+    @Autowired
+    private AIRequestRepository aiRequestRepository;
+
+    @Autowired
+    private RoutingDecisionRepository routingDecisionRepository;
+
+    @Autowired
+    private ResourceSnapshotRepository resourceSnapshotRepository;
+
+    @Autowired
+    private VivaReportRepository reportRepository;
+
+    @Autowired
+    private VivaReportService reportService;
 
     @MockBean
     private GoRouterClient goRouterClient;
@@ -349,5 +386,73 @@ class BackendIntegrationHardeningTest {
                         .param("sessionId", session.getSessionId())
                         .param("eventType", "MULTIPLE_FACE"))
                 .andExpect(status().isServiceUnavailable());
+    }
+
+    @Test
+    void testDeleteSession_CleansUpAllLinkedRecordsAndEvidenceFiles() throws Exception {
+        String studentId = "STU-DEL-1";
+        studentService.createStudent(new CreateStudentRequest(studentId, "Rohan Verma"));
+        var session = sessionService.createSession(new CreateSessionRequest(
+                studentId, "Algorithms",
+                List.of(new CreateQuestionRequest("Explain Dijkstra's algorithm.", 1, "STANDARD", "Greedy shortest paths on non-negative edges."))
+        ));
+        String sessionId = session.getSessionId();
+        String questionId = session.getQuestions().get(0).getQuestionId();
+        sessionService.startSession(sessionId);
+
+        VisionAnalysisResponse visionResp = new VisionAnalysisResponse(true, 1, List.of(), 0.92, "SUCCESS");
+        when(pythonAIClient.analyzeVision(any(), any())).thenReturn(visionResp);
+        byte[] fakePng = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01};
+        MockMultipartFile imageFile = new MockMultipartFile("image", "frame.png", "image/png", fakePng);
+
+        mockMvc.perform(multipart("/api/proctoring/analyze")
+                        .file(imageFile)
+                        .param("sessionId", sessionId)
+                        .param("eventType", "FACE_ABSENT"))
+                .andExpect(status().isCreated());
+
+        List<Evidence> savedEvidence = evidenceRepository.findBySessionIdOrderByTimestampAsc(sessionId);
+        assertEquals(1, savedEvidence.size());
+        Path storedFile = Paths.get(savedEvidence.get(0).getFilePath());
+        assertTrue(Files.exists(storedFile));
+
+        when(pythonAIClient.evaluateAnswer(any(), any()))
+                .thenReturn(new AnswerEvaluationResponse(82.0, "GOOD", "Covers greedy relaxation."));
+        when(pythonAIClient.analyzeCommunication(any(), any()))
+                .thenReturn(Map.of("speakingDurationMs", 3000, "wordCount", 6, "wordsPerMinute", 120.0, "fillerWordCount", 0, "pauseCount", 0));
+
+        mockMvc.perform(post("/api/viva/sessions/" + sessionId + "/answers")
+                        .contentType("application/json")
+                        .content("{\"questionId\":\"" + questionId + "\",\"transcript\":\"Dijkstra picks nearest unvisited vertex greedily.\",\"durationMs\":3000}"))
+                .andExpect(status().isCreated());
+
+        sessionService.completeSession(sessionId);
+        reportService.generateReport(sessionId);
+
+        List<String> reqIds = aiRequestRepository.findBySessionIdOrderByCreatedAtAsc(sessionId).stream()
+                .map(r -> r.getRequestId())
+                .toList();
+        assertFalse(reqIds.isEmpty());
+
+        mockMvc.perform(delete("/api/viva/sessions/" + sessionId))
+                .andExpect(status().isNoContent());
+
+        assertFalse(sessionRepository.existsBySessionId(sessionId));
+        assertTrue(questionRepository.findBySessionIdOrderByOrderNumberAsc(sessionId).isEmpty());
+        assertTrue(answerRepository.findByQuestionIdIn(List.of(questionId)).isEmpty());
+        assertTrue(communicationMetricRepository.findBySessionId(sessionId).isEmpty());
+        assertTrue(proctoringEventRepository.findBySessionIdOrderByTimestampAsc(sessionId).isEmpty());
+        assertTrue(evidenceRepository.findBySessionIdOrderByTimestampAsc(sessionId).isEmpty());
+        assertTrue(aiRequestRepository.findBySessionIdOrderByCreatedAtAsc(sessionId).isEmpty());
+        assertTrue(routingDecisionRepository.findByRequestIdIn(reqIds).isEmpty());
+        assertTrue(resourceSnapshotRepository.findByRequestIdInOrderByTimestampAsc(reqIds).isEmpty());
+        assertTrue(reportRepository.findBySessionId(sessionId).isEmpty());
+        assertFalse(Files.exists(storedFile));
+
+        // Missing session returns 404
+        mockMvc.perform(delete("/api/viva/sessions/" + sessionId))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/viva/sessions/" + sessionId))
+                .andExpect(status().isNotFound());
     }
 }
