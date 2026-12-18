@@ -10,6 +10,7 @@ import { AUTH_TOKEN_STORAGE_KEY, AUTH_USER_STORAGE_KEY } from '@/lib/api/client'
 import { PathBadge } from '@/components/routing/PathBadge';
 import { DashboardPage } from '@/features/dashboard/DashboardPage';
 import { LiveExamPage } from '@/features/examination/LiveExamPage';
+import { MonitoringPage } from '@/features/monitoring/MonitoringPage';
 import { RoutingPage } from '@/features/routing/RoutingPage';
 import { ManagementShell } from '@/layouts/ManagementShell';
 import { SessionsPage } from '@/features/sessions/SessionsPage';
@@ -370,5 +371,55 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
     });
 
     expect(JSON.parse(window.localStorage.getItem('airoute_viva_known_sessions_v1') || '[]')).toEqual([]);
+  });
+
+  it('displays incident resolution actions and resolves flagged proctoring event in MonitoringPage', async () => {
+    seedManagementAuth();
+    vi.spyOn(endpoints, 'getAllSessions').mockResolvedValue([
+      {
+        sessionId: 'SES-MON-1',
+        studentId: 'STU-101',
+        topic: 'DBMS',
+        status: 'ACTIVE',
+        startedAt: new Date().toISOString(),
+        endedAt: null,
+        createdAt: new Date().toISOString(),
+        questions: [],
+      },
+    ]);
+    vi.spyOn(endpoints, 'getSessionProctoringEvents').mockResolvedValue([
+      {
+        eventId: 'EVT-901',
+        sessionId: 'SES-MON-1',
+        eventType: 'UNAUTHORIZED_OBJECT',
+        severity: 'CRITICAL',
+        description: 'Cell phone spotted',
+        timestamp: new Date().toISOString(),
+        resolutionStatus: 'OPEN',
+      },
+    ]);
+    const resolveSpy = vi.spyOn(endpoints, 'resolveProctoringIncident').mockResolvedValue({
+      eventId: 'EVT-901',
+      sessionId: 'SES-MON-1',
+      eventType: 'UNAUTHORIZED_OBJECT',
+      severity: 'CRITICAL',
+      description: 'Cell phone spotted',
+      timestamp: new Date().toISOString(),
+      resolutionStatus: 'RESOLVED',
+      resolvedBy: 'teacher',
+    });
+
+    renderWithProviders(<MonitoringPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Cell phone spotted')).toBeInTheDocument();
+      expect(screen.getByText('OPEN')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve' }));
+
+    await waitFor(() => {
+      expect(resolveSpy).toHaveBeenCalledWith('EVT-901', { status: 'RESOLVED' });
+    });
   });
 });
