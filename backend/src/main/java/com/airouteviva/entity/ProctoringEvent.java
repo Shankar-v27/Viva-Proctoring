@@ -41,6 +41,9 @@ public class ProctoringEvent {
     @Column(name = "evidence_id", length = 64)
     private String evidenceId;
 
+    @Column(name = "clip_evidence_id", length = 64)
+    private String clipEvidenceId;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "resolution_status", nullable = false, length = 32)
     private IncidentResolutionStatus resolutionStatus = IncidentResolutionStatus.OPEN;
@@ -143,6 +146,14 @@ public class ProctoringEvent {
 
     public void setEvidenceId(String evidenceId) {
         this.evidenceId = evidenceId;
+    }
+
+    public String getClipEvidenceId() {
+        return clipEvidenceId;
+    }
+
+    public void setClipEvidenceId(String clipEvidenceId) {
+        this.clipEvidenceId = clipEvidenceId;
     }
 
     public IncidentResolutionStatus getResolutionStatus() {

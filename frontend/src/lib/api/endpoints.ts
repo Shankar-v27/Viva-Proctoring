@@ -288,6 +288,21 @@ export async function getSessionProctoringEvents(sessionId: string): Promise<Pro
   return data;
 }
 
+export async function attachIncidentVideoClip(
+  eventId: string,
+  clip: Blob,
+  filename = 'incident-clip.webm'
+): Promise<ProctoringEventResponse> {
+  const form = new FormData();
+  form.append('clip', clip, filename);
+  const { data } = await apiClient.post<ProctoringEventResponse>(
+    `/api/proctoring/events/${encodeURIComponent(eventId)}/clip`,
+    form,
+    { headers: { 'Content-Type': 'multipart/form-data' } }
+  );
+  return data;
+}
+
 export async function resolveProctoringIncident(
   eventId: string,
   payload: { status: IncidentResolutionStatus; resolutionNote?: string }

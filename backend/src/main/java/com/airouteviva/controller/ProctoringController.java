@@ -81,6 +81,15 @@ public class ProctoringController {
                 .body(fileResource);
     }
 
+    @PostMapping(value = "/events/{eventId}/clip", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Attach video evidence clip", description = "Stores a short local video evidence snippet (.webm/.mp4) for an existing proctoring incident")
+    public ResponseEntity<ProctoringEventResponse> attachEvidenceClip(
+            @PathVariable String eventId,
+            @RequestPart("clip") MultipartFile clip
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(proctoringService.attachEvidenceClip(eventId, clip));
+    }
+
     @PatchMapping("/events/{eventId}/resolve")
     @Operation(summary = "Resolve proctoring incident", description = "Updates incident resolution status (OPEN, ACKNOWLEDGED, RESOLVED, DISMISSED) by management")
     public ResponseEntity<ProctoringEventResponse> resolveIncident(

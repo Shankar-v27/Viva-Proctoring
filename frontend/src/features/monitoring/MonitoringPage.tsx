@@ -45,7 +45,12 @@ export const MonitoringPage: React.FC = () => {
 
   const [selectedSessionId, setSelectedSessionId] = useState<string>('');
   const [eventFilter, setEventFilter] = useState<'ALL' | WebSocketEventType>('ALL');
-  const [previewEvidence, setPreviewEvidence] = useState<{ evidenceId: string; url: string; desc: string } | null>(null);
+  const [previewEvidence, setPreviewEvidence] = useState<{
+    evidenceId: string;
+    url: string;
+    desc: string;
+    kind: 'image' | 'video';
+  } | null>(null);
 
   useEffect(() => {
     return () => {
@@ -53,13 +58,14 @@ export const MonitoringPage: React.FC = () => {
     };
   }, [previewEvidence]);
 
-  const openEvidenceModal = async (evidenceId: string, desc: string) => {
+  const openEvidenceModal = async (evidenceId: string, desc: string, kind: 'image' | 'video' = 'image') => {
     try {
       const { data } = await apiClient.get<Blob>(`/api/proctoring/evidence/${encodeURIComponent(evidenceId)}`, {
         responseType: 'blob',
       });
       const url = URL.createObjectURL(data);
-      setPreviewEvidence({ evidenceId, url, desc });
+      const resolvedKind = data.type.startsWith('video/') ? 'video' : kind;
+      setPreviewEvidence({ evidenceId, url, desc, kind: resolvedKind });
     } catch {
       setPreviewEvidence(null);
     }
@@ -283,11 +289,21 @@ export const MonitoringPage: React.FC = () => {
                           {ev.evidenceId && (
                             <button
                               type="button"
-                              onClick={() => openEvidenceModal(ev.evidenceId!, ev.description)}
+                              onClick={() => openEvidenceModal(ev.evidenceId!, ev.description, 'image')}
                               className="inline-flex items-center gap-1 rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-[10px] text-cyan-200 hover:bg-cyan-500/20"
                             >
                               <ImageIcon className="w-2.5 h-2.5" />
                               Snapshot
+                            </button>
+                          )}
+                          {ev.clipEvidenceId && (
+                            <button
+                              type="button"
+                              onClick={() => openEvidenceModal(ev.clipEvidenceId!, `${ev.description} (Video Clip)`, 'video')}
+                              className="inline-flex items-center gap-1 rounded border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[10px] text-violet-200 hover:bg-violet-500/20"
+                            >
+                              <Video className="w-2.5 h-2.5" />
+                              Clip
                             </button>
                           )}
                           <SeverityBadge severity={ev.severity} />
@@ -414,11 +430,20 @@ export const MonitoringPage: React.FC = () => {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <img
-              src={previewEvidence.url}
-              alt={previewEvidence.desc}
-              className="w-full rounded-lg border border-border object-contain max-h-96 bg-black"
-            />
+            {previewEvidence.kind === 'video' ? (
+              <video
+                src={previewEvidence.url}
+                controls
+                autoPlay
+                className="w-full rounded-lg border border-border object-contain max-h-96 bg-black"
+              />
+            ) : (
+              <img
+                src={previewEvidence.url}
+                alt={previewEvidence.desc}
+                className="w-full rounded-lg border border-border object-contain max-h-96 bg-black"
+              />
+            )}
             <p className="text-xs text-muted">{previewEvidence.desc}</p>
           </Panel>
         </div>

@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import {
   analyzeProctoringImage,
+  attachIncidentVideoClip,
   completeSession,
   generateFollowUp,
   getSession,
@@ -109,6 +110,7 @@ export const LiveExamPage: React.FC = () => {
 
   // Temporal confirmation & cooldown refs for continuous monitoring
   const monitorBusyRef = useRef(false);
+  const clipCaptureBusyRef = useRef(false);
   const tickCountRef = useRef(0);
   const absenceStartRef = useRef<number | null>(null);
   const multiFaceStreakRef = useRef(0);
@@ -435,6 +437,47 @@ export const LiveExamPage: React.FC = () => {
       const detectedObjs = va.detectedObjects ?? [];
       const unauthorizedObjs = detectedObjs.filter((o) => o && o.toLowerCase() !== 'person');
 
+      const captureAndAttachClip = async (eventId: string) => {
+        if (clipCaptureBusyRef.current || typeof MediaRecorder === 'undefined') return;
+        const vTrack = streamRef.current?.getVideoTracks()[0];
+        if (!vTrack || vTrack.readyState !== 'live') return;
+        clipCaptureBusyRef.current = true;
+        try {
+          const clipStream = new MediaStream([vTrack]);
+          const candidates = ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+          const mimeType = candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+          const rec = mimeType ? new MediaRecorder(clipStream, { mimeType }) : new MediaRecorder(clipStream);
+          const chunks: Blob[] = [];
+          rec.ondataavailable = (ev) => {
+            if (ev.data.size > 0) chunks.push(ev.data);
+          };
+          const clipBlob = await new Promise<Blob | null>((resolve) => {
+            const stopTimer = window.setTimeout(() => {
+              if (rec.state !== 'inactive') rec.stop();
+            }, 2500);
+            rec.onstop = () => {
+              window.clearTimeout(stopTimer);
+              const outType = rec.mimeType || mimeType || 'video/webm';
+              resolve(chunks.length > 0 ? new Blob(chunks, { type: outType }) : null);
+            };
+            rec.onerror = () => {
+              window.clearTimeout(stopTimer);
+              resolve(null);
+            };
+            rec.start(500);
+          });
+          if (clipBlob && clipBlob.size > 0) {
+            const ext = clipBlob.type.toLowerCase().includes('mp4') ? 'mp4' : 'webm';
+            await attachIncidentVideoClip(eventId, clipBlob, `incident-${eventId}.${ext}`);
+            queryClient.invalidateQueries({ queryKey: ['proctoring', sessionId] });
+          }
+        } catch {
+          // Non-fatal: instant JPEG evidence is already persisted
+        } finally {
+          clipCaptureBusyRef.current = false;
+        }
+      };
+
       const persistConfirmedIncident = async (
         incidentType: ProctoringEventType,
         severity: 'WARNING' | 'CRITICAL',
@@ -445,7 +488,7 @@ export const LiveExamPage: React.FC = () => {
         if (now - lastAt < cooldownMs) return;
         lastIncidentAtRef.current[incidentType] = now;
         setActiveAlertBanner(desc);
-        await analyzeProctoringImage({
+        const created = await analyzeProctoringImage({
           sessionId,
           eventType: incidentType,
           image: blob,
@@ -456,6 +499,9 @@ export const LiveExamPage: React.FC = () => {
           recordIncident: true,
         });
         queryClient.invalidateQueries({ queryKey: ['proctoring', sessionId] });
+        if (created.eventId) {
+          void captureAndAttachClip(created.eventId);
+        }
       };
 
       if (checkType === 'UNAUTHORIZED_OBJECT' && unauthorizedObjs.length > 0) {

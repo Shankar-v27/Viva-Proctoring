@@ -13,6 +13,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -21,6 +22,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -227,5 +229,22 @@ class AuthAndRbacIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.resolutionStatus").value("RESOLVED"))
                 .andExpect(jsonPath("$.resolvedBy").value("teacher"));
+
+        // Attach local short video clip evidence to incident
+        MockMultipartFile clipFile = new MockMultipartFile(
+                "clip", "incident-snippet.webm", "video/webm", new byte[]{0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, 0x01, 0x02}
+        );
+        MvcResult clipRes = mockMvc.perform(multipart("/api/proctoring/events/" + eventId + "/clip")
+                        .file(clipFile)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + stu101Token))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.clipEvidenceId").isNotEmpty())
+                .andExpect(jsonPath("$.clipEvidenceUrl").isNotEmpty())
+                .andReturn();
+        String clipId = objectMapper.readTree(clipRes.getResponse().getContentAsString()).get("clipEvidenceId").asText();
+
+        mockMvc.perform(get("/api/proctoring/evidence/" + clipId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + teacherToken))
+                .andExpect(status().isOk());
     }
 }

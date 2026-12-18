@@ -16,6 +16,8 @@ public class ProctoringEventResponse {
     private Instant timestamp;
     private String evidenceId;
     private String evidenceUrl;
+    private String clipEvidenceId;
+    private String clipEvidenceUrl;
     private Object visionAnalysis;
     private String routingPath;
     private IncidentResolutionStatus resolutionStatus;
@@ -99,6 +101,22 @@ public class ProctoringEventResponse {
 
     public void setEvidenceUrl(String evidenceUrl) {
         this.evidenceUrl = evidenceUrl;
+    }
+
+    public String getClipEvidenceId() {
+        return clipEvidenceId;
+    }
+
+    public void setClipEvidenceId(String clipEvidenceId) {
+        this.clipEvidenceId = clipEvidenceId;
+    }
+
+    public String getClipEvidenceUrl() {
+        return clipEvidenceUrl;
+    }
+
+    public void setClipEvidenceUrl(String clipEvidenceUrl) {
+        this.clipEvidenceUrl = clipEvidenceUrl;
     }
 
     public Object getVisionAnalysis() {

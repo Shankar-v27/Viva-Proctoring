@@ -58,13 +58,17 @@ public class ProctoringService {
     private static final Set<String> ALLOWED_IMAGE_MIME_TYPES = Set.of(
             "image/jpeg", "image/jpg", "image/png", "image/webp", "image/bmp"
     );
+    private static final Set<String> ALLOWED_VIDEO_MIME_TYPES = Set.of(
+            "video/mp4", "video/webm"
+    );
     private static final Map<String, String> MIME_TO_EXTENSION = Map.of(
             "image/jpeg", ".jpg",
             "image/jpg", ".jpg",
             "image/png", ".png",
             "image/webp", ".webp",
             "image/bmp", ".bmp",
-            "video/mp4", ".mp4"
+            "video/mp4", ".mp4",
+            "video/webm", ".webm"
     );
 
     private final ProctoringEventRepository eventRepository;
@@ -400,6 +404,27 @@ public class ProctoringService {
     }
 
     @Transactional
+    public ProctoringEventResponse attachEvidenceClip(String eventId, MultipartFile clip) {
+        ProctoringEvent event = eventRepository.findByEventId(eventId)
+                .orElseThrow(() -> new ResourceNotFoundException("Proctoring event not found: " + eventId));
+        sessionRepository.findBySessionId(event.getSessionId())
+                .ifPresent(s -> SecurityUtils.assertStudentOwnsResource(s.getStudentId()));
+
+        ValidatedMedia validatedClip = validateMultipartVideoClip(clip);
+        String clipEvidenceId = persistEvidenceBytes(
+                event.getSessionId(),
+                event.getEventId(),
+                validatedClip.mimeType(),
+                validatedClip.bytes()
+        );
+        event.setClipEvidenceId(clipEvidenceId);
+        event = eventRepository.save(event);
+        ProctoringEventResponse response = mapToResponse(event);
+        eventPublisher.publishProctoringEvent(event.getSessionId(), event.getEventId(), response);
+        return response;
+    }
+
+    @Transactional
     public ProctoringEventResponse resolveIncident(String eventId, ResolveIncidentRequest request) {
         ProctoringEvent event = eventRepository.findByEventId(eventId)
                 .orElseThrow(() -> new ResourceNotFoundException("Proctoring event not found: " + eventId));
@@ -455,6 +480,9 @@ public class ProctoringService {
         String evidenceUrl = event.getEvidenceId() != null
                 ? "/api/proctoring/evidence/" + event.getEvidenceId()
                 : null;
+        String clipUrl = event.getClipEvidenceId() != null
+                ? "/api/proctoring/evidence/" + event.getClipEvidenceId()
+                : null;
 
         ProctoringEventResponse resp = new ProctoringEventResponse(
                 event.getEventId(),
@@ -466,6 +494,8 @@ public class ProctoringService {
                 event.getEvidenceId(),
                 evidenceUrl
         );
+        resp.setClipEvidenceId(event.getClipEvidenceId());
+        resp.setClipEvidenceUrl(clipUrl);
         resp.setResolutionStatus(event.getResolutionStatus() != null ? event.getResolutionStatus() : IncidentResolutionStatus.OPEN);
         resp.setResolvedBy(event.getResolvedBy());
         resp.setResolvedAt(event.getResolvedAt());
@@ -513,12 +543,56 @@ public class ProctoringService {
         }
     }
 
+    private ValidatedMedia validateMultipartVideoClip(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("clip file must not be empty");
+        }
+        if (file.getSize() > MAX_EVIDENCE_BYTES) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "clip exceeds 10 MB limit");
+        }
+        String rawCt = file.getContentType();
+        String normalized = (rawCt == null || rawCt.isBlank())
+                ? "video/webm"
+                : rawCt.split(";")[0].trim().toLowerCase(Locale.ROOT);
+
+        if (!ALLOWED_VIDEO_MIME_TYPES.contains(normalized) && !"application/octet-stream".equals(normalized)) {
+            throw new IllegalArgumentException("Unsupported video clip content type: " + normalized);
+        }
+
+        String originalName = file.getOriginalFilename();
+        if (originalName != null && !originalName.isBlank()) {
+            String lower = originalName.toLowerCase(Locale.ROOT);
+            boolean validExt = lower.endsWith(".webm") || lower.endsWith(".mp4");
+            if (!validExt) {
+                throw new IllegalArgumentException("Unsupported video clip extension (expected .webm or .mp4)");
+            }
+            if ("application/octet-stream".equals(normalized)) {
+                normalized = lower.endsWith(".mp4") ? "video/mp4" : "video/webm";
+            }
+        } else if ("application/octet-stream".equals(normalized)) {
+            normalized = "video/webm";
+        }
+
+        try {
+            byte[] bytes = file.getBytes();
+            if (bytes.length == 0) {
+                throw new IllegalArgumentException("clip file is empty");
+            }
+            if (bytes.length > MAX_EVIDENCE_BYTES) {
+                throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "clip exceeds 10 MB limit");
+            }
+            return new ValidatedMedia(bytes, normalized);
+        } catch (IOException ex) {
+            throw new IllegalArgumentException("Could not read uploaded video clip");
+        }
+    }
+
     private String normalizeMimeType(String contentType, boolean allowVideo) {
         if (contentType == null || contentType.isBlank()) {
             return "image/jpeg";
         }
         String normalized = contentType.split(";")[0].trim().toLowerCase(Locale.ROOT);
-        if (ALLOWED_IMAGE_MIME_TYPES.contains(normalized) || (allowVideo && "video/mp4".equals(normalized))) {
+        if (ALLOWED_IMAGE_MIME_TYPES.contains(normalized) || (allowVideo && ALLOWED_VIDEO_MIME_TYPES.contains(normalized))) {
             return normalized;
         }
         if ("application/octet-stream".equals(normalized)) {
@@ -560,5 +634,8 @@ public class ProctoringService {
     }
 
     private record ValidatedImage(byte[] bytes, String mimeType) {
+    }
+
+    private record ValidatedMedia(byte[] bytes, String mimeType) {
     }
 }

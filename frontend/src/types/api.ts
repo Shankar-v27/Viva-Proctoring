@@ -377,6 +377,8 @@ export interface ProctoringEventResponse {
   timestamp: string;
   evidenceId?: string | null;
   evidenceUrl?: string | null;
+  clipEvidenceId?: string | null;
+  clipEvidenceUrl?: string | null;
   visionAnalysis?: VisionAnalysisPayload | Record<string, unknown>;
   routingPath?: ExecutionPath | string;
   resolutionStatus?: IncidentResolutionStatus;

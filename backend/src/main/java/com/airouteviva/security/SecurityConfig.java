@@ -109,7 +109,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/viva/sessions/my").hasRole("STUDENT")
                         .requestMatchers("/api/viva/sessions/**").hasAnyRole("ADMIN", "TEACHER", "STUDENT")
                         .requestMatchers(HttpMethod.GET, "/api/proctoring/{sessionId}").hasAnyRole("ADMIN", "TEACHER", "STUDENT")
-                        .requestMatchers(HttpMethod.POST, "/api/proctoring/analyze", "/api/proctoring/events", "/api/proctoring/*/telemetry").hasAnyRole("ADMIN", "TEACHER", "STUDENT")
+                        .requestMatchers(HttpMethod.POST, "/api/proctoring/analyze", "/api/proctoring/events", "/api/proctoring/events/*/clip", "/api/proctoring/*/telemetry").hasAnyRole("ADMIN", "TEACHER", "STUDENT")
                         .requestMatchers("/api/v1/session/**").hasAnyRole("ADMIN", "TEACHER", "STUDENT")
                         .requestMatchers(HttpMethod.GET, "/api/reports/**").hasAnyRole("ADMIN", "TEACHER", "STUDENT")
                         .anyRequest().authenticated()
