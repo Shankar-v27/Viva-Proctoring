@@ -371,7 +371,14 @@ export const SessionDetailPage: React.FC = () => {
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-ink">{ev.eventType}</span>
-                      <SeverityBadge severity={ev.severity} />
+                      <div className="flex items-center gap-1.5">
+                        {ev.resolutionStatus && ev.resolutionStatus !== 'OPEN' && (
+                          <Badge variant={ev.resolutionStatus === 'RESOLVED' ? 'emerald' : 'cyan'}>
+                            {ev.resolutionStatus}
+                          </Badge>
+                        )}
+                        <SeverityBadge severity={ev.severity} />
+                      </div>
                     </div>
                     <p className="text-xs text-muted">{ev.description}</p>
                     <p className="text-[10px] font-mono text-muted">{formatTimestamp(ev.timestamp)}</p>

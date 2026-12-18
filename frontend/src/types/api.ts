@@ -264,6 +264,26 @@ export interface SubmitAnswerRequest {
   language?: string;
 }
 
+export type IncidentResolutionStatus = 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED' | 'DISMISSED';
+
+export interface CommunicationContinuity {
+  measurementBasis?: string;
+  activeSpeechMs?: number | null;
+  longestPauseMs?: number | null;
+  continuityRatio?: number;
+  segmentCount?: number;
+}
+
+export interface CommunicationGrammarIndicators {
+  measurementBasis?: string;
+  sentenceCount?: number;
+  avgWordsPerSentence?: number;
+  repeatedWordCount?: number;
+  shortFragmentCount?: number;
+  capitalizedSentenceRatio?: number;
+  note?: string;
+}
+
 export interface CommunicationMetricsPayload {
   speakingDurationMs?: number;
   wordCount?: number;
@@ -272,6 +292,9 @@ export interface CommunicationMetricsPayload {
   pauseCount?: number;
   fillerWordsMatched?: Record<string, number>;
   configuredFillerWords?: string[];
+  speakingContinuity?: CommunicationContinuity;
+  grammarIndicators?: CommunicationGrammarIndicators;
+  measurementDisclaimer?: string;
   processingTimeMs?: number;
   model?: string;
   device?: string;
@@ -356,6 +379,24 @@ export interface ProctoringEventResponse {
   evidenceUrl?: string | null;
   visionAnalysis?: VisionAnalysisPayload | Record<string, unknown>;
   routingPath?: ExecutionPath | string;
+  resolutionStatus?: IncidentResolutionStatus;
+  resolvedBy?: string | null;
+  resolvedAt?: string | null;
+  resolutionNote?: string | null;
+}
+
+export interface LiveSessionTelemetryPayload {
+  telemetry: true;
+  sessionId: string;
+  studentId?: string;
+  cameraStatus?: string;
+  micStatus?: string;
+  recording?: boolean;
+  identityVerified?: boolean;
+  currentQuestionIndex?: number;
+  totalQuestions?: number;
+  currentQuestionId?: string | null;
+  updatedAt?: string;
 }
 
 export interface GoResourceState {

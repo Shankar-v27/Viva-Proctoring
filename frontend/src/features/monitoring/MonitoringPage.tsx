@@ -1,16 +1,30 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
-import { Activity, AlertTriangle, Eye, Image as ImageIcon, Radio, ShieldCheck, Trash2, Video, X } from 'lucide-react';
-import { apiClient } from '@/lib/api/client';
-import { getSessionProctoringEvents } from '@/lib/api/endpoints';
+import {
+  Activity,
+  AlertTriangle,
+  Camera,
+  CheckCircle2,
+  Eye,
+  Image as ImageIcon,
+  Mic,
+  Radio,
+  ShieldCheck,
+  Trash2,
+  Video,
+  X,
+} from 'lucide-react';
+import { apiClient, extractErrorMessage } from '@/lib/api/client';
+import { getSessionProctoringEvents, resolveProctoringIncident } from '@/lib/api/endpoints';
 import { useKnownSessions } from '@/hooks/useKnownSessions';
 import { useVivaSocket } from '@/lib/websocket/VivaSocketProvider';
+import { useToast } from '@/hooks/useToast';
 import { Badge, EmptyState, Panel, SectionHeader, StatusDot } from '@/components/ui/Primitives';
 import { SessionStatusBadge, SeverityBadge } from '@/components/ui/SessionStatusBadge';
 import { formatTimestamp } from '@/utils/cn';
-import type { WebSocketEventType } from '@/types/api';
+import type { IncidentResolutionStatus, LiveSessionTelemetryPayload, WebSocketEventType } from '@/types/api';
 
 const EVENT_FILTERS: Array<'ALL' | WebSocketEventType> = [
   'ALL',
@@ -24,6 +38,8 @@ const EVENT_FILTERS: Array<'ALL' | WebSocketEventType> = [
 ];
 
 export const MonitoringPage: React.FC = () => {
+  const queryClient = useQueryClient();
+  const { pushToast } = useToast();
   const { sessions } = useKnownSessions();
   const { status: wsStatus, events, clearEvents, reconnect } = useVivaSocket();
 
@@ -55,6 +71,50 @@ export const MonitoringPage: React.FC = () => {
     queryKey: ['proctoring', activeOrFirstId],
     queryFn: () => getSessionProctoringEvents(activeOrFirstId),
     enabled: Boolean(activeOrFirstId),
+  });
+
+  // Derive latest real camera, microphone, and question progress per session from WS telemetry frames
+  const liveTelemetryBySession = useMemo(() => {
+    const map: Record<string, LiveSessionTelemetryPayload> = {};
+    for (let i = events.length - 1; i >= 0; i--) {
+      const ev = events[i];
+      if (ev.eventType === 'PROCTORING_EVENT' && ev.sessionId && ev.payload && typeof ev.payload === 'object') {
+        const p = ev.payload as Partial<LiveSessionTelemetryPayload>;
+        if (p.telemetry === true) {
+          map[ev.sessionId] = p as LiveSessionTelemetryPayload;
+        }
+      }
+    }
+    return map;
+  }, [events]);
+
+  // Refresh proctoring incident list whenever a new persisted proctoring event arrives via STOMP
+  useEffect(() => {
+    const latest = events[0];
+    if (
+      latest &&
+      latest.eventType === 'PROCTORING_EVENT' &&
+      latest.sessionId === activeOrFirstId &&
+      latest.requestId
+    ) {
+      queryClient.invalidateQueries({ queryKey: ['proctoring', activeOrFirstId] });
+    }
+  }, [events, activeOrFirstId, queryClient]);
+
+  const resolveMut = useMutation({
+    mutationFn: ({ eventId, status }: { eventId: string; status: IncidentResolutionStatus }) =>
+      resolveProctoringIncident(eventId, { status }),
+    onSuccess: (updated) => {
+      queryClient.invalidateQueries({ queryKey: ['proctoring', activeOrFirstId] });
+      pushToast({
+        title: `Incident ${updated.resolutionStatus?.toLowerCase() ?? 'updated'}`,
+        description: updated.eventId || updated.eventType,
+        variant: 'info',
+      });
+    },
+    onError: (err) => {
+      pushToast({ title: 'Could not update incident', description: extractErrorMessage(err).message, variant: 'error' });
+    },
   });
 
   const filteredEvents = useMemo(() => {
@@ -136,6 +196,24 @@ export const MonitoringPage: React.FC = () => {
                       <SessionStatusBadge status={s.status} />
                     </div>
                     <p className="text-xs font-medium text-ink mt-1">{s.topic}</p>
+                    {liveTelemetryBySession[s.sessionId] && (
+                      <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                        <Badge variant={liveTelemetryBySession[s.sessionId].cameraStatus === 'granted' ? 'emerald' : 'amber'}>
+                          <Camera className="w-2.5 h-2.5" />
+                          Cam: {liveTelemetryBySession[s.sessionId].cameraStatus || 'unknown'}
+                        </Badge>
+                        <Badge variant={liveTelemetryBySession[s.sessionId].micStatus === 'granted' ? 'emerald' : 'default'}>
+                          <Mic className="w-2.5 h-2.5" />
+                          Mic: {liveTelemetryBySession[s.sessionId].recording ? 'REC' : liveTelemetryBySession[s.sessionId].micStatus || 'idle'}
+                        </Badge>
+                        {typeof liveTelemetryBySession[s.sessionId].currentQuestionIndex === 'number' && (
+                          <Badge variant="cyan">
+                            Q{liveTelemetryBySession[s.sessionId].currentQuestionIndex! + 1}/
+                            {liveTelemetryBySession[s.sessionId].totalQuestions ?? (s.questions?.length || 1)}
+                          </Badge>
+                        )}
+                      </div>
+                    )}
                     <div className="flex items-center justify-between mt-2 text-[11px] text-muted">
                       <span>Candidate: {s.studentId}</span>
                       <div className="flex items-center gap-2">
@@ -182,13 +260,26 @@ export const MonitoringPage: React.FC = () => {
               ) : (
                 <div className="space-y-1.5">
                   {flaggedEvents.slice(0, 6).map((ev, idx) => (
-                    <div key={ev.eventId ?? `flag-${idx}`} className="rounded-lg border border-amber-500/25 bg-amber-500/5 px-2.5 py-2 text-xs">
+                    <div key={ev.eventId ?? `flag-${idx}`} className="rounded-lg border border-amber-500/25 bg-amber-500/5 px-2.5 py-2 text-xs space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium text-amber-200 flex items-center gap-1">
                           <AlertTriangle className="w-3 h-3" />
                           {ev.eventType}
                         </span>
                         <div className="flex items-center gap-1.5">
+                          <Badge
+                            variant={
+                              ev.resolutionStatus === 'RESOLVED'
+                                ? 'emerald'
+                                : ev.resolutionStatus === 'ACKNOWLEDGED'
+                                ? 'cyan'
+                                : ev.resolutionStatus === 'DISMISSED'
+                                ? 'default'
+                                : 'amber'
+                            }
+                          >
+                            {ev.resolutionStatus || 'OPEN'}
+                          </Badge>
                           {ev.evidenceId && (
                             <button
                               type="button"
@@ -202,7 +293,38 @@ export const MonitoringPage: React.FC = () => {
                           <SeverityBadge severity={ev.severity} />
                         </div>
                       </div>
-                      <p className="text-[11px] text-muted mt-0.5">{ev.description}</p>
+                      <p className="text-[11px] text-muted">{ev.description}</p>
+                      {ev.eventId && (!ev.resolutionStatus || ev.resolutionStatus === 'OPEN' || ev.resolutionStatus === 'ACKNOWLEDGED') && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {ev.resolutionStatus !== 'ACKNOWLEDGED' && (
+                            <button
+                              type="button"
+                              disabled={resolveMut.isPending}
+                              onClick={() => resolveMut.mutate({ eventId: ev.eventId!, status: 'ACKNOWLEDGED' })}
+                              className="rounded border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-0.5 text-[10px] text-cyan-200"
+                            >
+                              Acknowledge
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={resolveMut.isPending}
+                            onClick={() => resolveMut.mutate({ eventId: ev.eventId!, status: 'RESOLVED' })}
+                            className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 px-2 py-0.5 text-[10px] text-emerald-200"
+                          >
+                            <CheckCircle2 className="w-2.5 h-2.5" />
+                            Resolve
+                          </button>
+                          <button
+                            type="button"
+                            disabled={resolveMut.isPending}
+                            onClick={() => resolveMut.mutate({ eventId: ev.eventId!, status: 'DISMISSED' })}
+                            className="rounded border border-border bg-elevated hover:bg-subtle px-2 py-0.5 text-[10px] text-muted"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

@@ -16,6 +16,7 @@ import type {
   GoMetricsResponse,
   GoResourceState,
   GoRoutingHistoryResponse,
+  IncidentResolutionStatus,
   LoginRequest,
   ProctoringEventRequest,
   ProctoringEventResponse,
@@ -91,7 +92,7 @@ export async function adminUpdateUserStatus(userId: string, active: boolean): Pr
 
 export async function fetchPythonInfo(): Promise<PythonServiceInfo | null> {
   try {
-    const res = await axios.get<PythonServiceInfo>(`${PYTHON_INFO_URL}/info`, { timeout: 3500 });
+    const res = await axios.get<PythonServiceInfo>(`${PYTHON_INFO_URL}/info`, { timeout: 5000 });
     return res.data;
   } catch {
     return null;
@@ -284,6 +285,28 @@ export async function analyzeProctoringImage(params: {
 
 export async function getSessionProctoringEvents(sessionId: string): Promise<ProctoringEventResponse[]> {
   const { data } = await apiClient.get<ProctoringEventResponse[]>(`/api/proctoring/${encodeURIComponent(sessionId)}`);
+  return data;
+}
+
+export async function resolveProctoringIncident(
+  eventId: string,
+  payload: { status: IncidentResolutionStatus; resolutionNote?: string }
+): Promise<ProctoringEventResponse> {
+  const { data } = await apiClient.patch<ProctoringEventResponse>(
+    `/api/proctoring/events/${encodeURIComponent(eventId)}/resolve`,
+    payload
+  );
+  return data;
+}
+
+export async function sendLiveProctoringTelemetry(
+  sessionId: string,
+  payload: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const { data } = await apiClient.post<Record<string, unknown>>(
+    `/api/proctoring/${encodeURIComponent(sessionId)}/telemetry`,
+    payload
+  );
   return data;
 }
 

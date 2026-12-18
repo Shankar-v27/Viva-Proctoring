@@ -28,6 +28,7 @@ import {
   getSession,
   getSessionAnswers,
   getSessionProctoringEvents,
+  sendLiveProctoringTelemetry,
   startSession,
   submitAudioAnswer,
   submitTextAnswer,
@@ -520,6 +521,22 @@ export const LiveExamPage: React.FC = () => {
     }, 1500);
     return () => window.clearInterval(id);
   }, [autoProctor, camPerm, sessionQuery.data?.status]);
+
+  // Broadcast live camera/mic status and question progress to Management Monitoring Console
+  useEffect(() => {
+    const sess = sessionQuery.data;
+    if (!sessionId || !sess || sess.status !== 'ACTIVE') return;
+    const qs = sess.questions ?? [];
+    void sendLiveProctoringTelemetry(sessionId, {
+      cameraStatus: camPerm,
+      micStatus: micPerm,
+      recording,
+      identityVerified,
+      currentQuestionIndex: questionIdx,
+      totalQuestions: qs.length,
+      currentQuestionId: qs[questionIdx]?.questionId ?? null,
+    }).catch(() => undefined);
+  }, [sessionId, sessionQuery.data, camPerm, micPerm, recording, identityVerified, questionIdx]);
 
   const startRecording = async () => {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {

@@ -274,6 +274,44 @@ export const EvaluationPage: React.FC = () => {
                   <p className="font-mono font-semibold text-ink">{comm?.pauseCount ?? 0}</p>
                 </div>
               </div>
+
+              {comm?.speakingContinuity && (
+                <div className="rounded-xl border border-border bg-elevated/45 p-3 space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-ink">Speaking Continuity</span>
+                    <Badge variant="cyan">{comm.speakingContinuity.measurementBasis || 'MEASURED'}</Badge>
+                  </div>
+                  <p className="text-muted">
+                    Continuity Ratio:{' '}
+                    <span className="font-mono text-ink">
+                      {comm.speakingContinuity.continuityRatio !== undefined
+                        ? `${Math.round(comm.speakingContinuity.continuityRatio * 100)}%`
+                        : '—'}
+                    </span>
+                    {comm.speakingContinuity.longestPauseMs != null && (
+                      <>
+                        {' · '}Longest Gap:{' '}
+                        <span className="font-mono text-ink">{comm.speakingContinuity.longestPauseMs} ms</span>
+                      </>
+                    )}
+                  </p>
+                </div>
+              )}
+
+              {comm?.grammarIndicators && (
+                <div className="rounded-xl border border-border bg-elevated/45 p-3 space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-ink">Structural Grammar Indicators</span>
+                    <Badge>Heuristic</Badge>
+                  </div>
+                  <p className="text-muted">
+                    Sentences: <span className="font-mono text-ink">{comm.grammarIndicators.sentenceCount ?? '—'}</span> · Avg
+                    Words/Sent:{' '}
+                    <span className="font-mono text-ink">{comm.grammarIndicators.avgWordsPerSentence ?? '—'}</span> · Repeated
+                    Words: <span className="font-mono text-ink">{comm.grammarIndicators.repeatedWordCount ?? 0}</span>
+                  </p>
+                </div>
+              )}
             </>
           )}
         </Panel>
