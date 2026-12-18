@@ -6,7 +6,9 @@ import com.airouteviva.dto.request.CreateAIWorkloadRequest;
 import com.airouteviva.dto.request.CreateQuestionRequest;
 import com.airouteviva.dto.request.CreateSessionRequest;
 import com.airouteviva.dto.request.CreateStudentRequest;
+import com.airouteviva.dto.request.LoginRequest;
 import com.airouteviva.dto.response.AIOrchestrationResult;
+import com.airouteviva.dto.response.AuthResponse;
 import com.airouteviva.dto.response.VivaSessionResponse;
 import com.airouteviva.entity.AIRequest;
 import com.airouteviva.entity.ResourceSnapshot;
@@ -18,7 +20,6 @@ import com.airouteviva.entity.enums.WorkloadType;
 import com.airouteviva.repository.AIRequestRepository;
 import com.airouteviva.repository.ResourceSnapshotRepository;
 import com.airouteviva.repository.RoutingDecisionRepository;
-import com.airouteviva.service.AIOrchestrationService;
 import com.airouteviva.service.StudentService;
 import com.airouteviva.service.VivaSessionService;
 import org.junit.jupiter.api.Test;
@@ -26,7 +27,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.ActiveProfiles;
 
@@ -88,7 +92,18 @@ class LiveGoRouterIntegrationTest {
         ));
         sessionService.startSession(session.getSessionId());
 
-        // 3. Send AI workload request via Spring Boot REST API: POST /api/ai/requests
+        // 3. Authenticate as seeded teacher and send AI workload request via Spring Boot REST API: POST /api/ai/requests
+        String loginUrl = "http://localhost:" + port + "/api/auth/management/login";
+        ResponseEntity<AuthResponse> authResponse = restTemplate.postForEntity(
+                loginUrl,
+                new LoginRequest("teacher", "Teacher@123"),
+                AuthResponse.class
+        );
+        assertEquals(HttpStatus.OK, authResponse.getStatusCode());
+        assertNotNull(authResponse.getBody());
+        String jwtToken = authResponse.getBody().getToken();
+        assertNotNull(jwtToken);
+
         CreateAIWorkloadRequest workloadReq = new CreateAIWorkloadRequest(
                 session.getSessionId(),
                 WorkloadType.ANSWER_EVALUATION,
@@ -100,10 +115,14 @@ class LiveGoRouterIntegrationTest {
                 )
         );
 
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setBearerAuth(jwtToken);
+
         String baseUrl = "http://localhost:" + port + "/api/ai/requests";
         ResponseEntity<AIOrchestrationResult> response = restTemplate.postForEntity(
                 baseUrl,
-                workloadReq,
+                new HttpEntity<>(workloadReq, headers),
                 AIOrchestrationResult.class
         );
 
