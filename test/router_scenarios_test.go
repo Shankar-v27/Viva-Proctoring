@@ -153,7 +153,16 @@ func TestScenario3_NetworkFailure_CloudInfeasible(t *testing.T) {
 
 // SCENARIO 4: Repeated request -> Deterministic cache hit with immediate response
 func TestScenario4_RepeatedRequest_CacheHit(t *testing.T) {
-	engine, _, _, _, _ := setupTestEngine(t)
+	engine, resMon, _, _, _ := setupTestEngine(t)
+	resMon.SetSimulationOverride(&resources.ResourceState{
+		CPUUsage:       25.0,
+		RAMUsage:       40.0,
+		RAMTotalMb:     8192,
+		RAMAvailableMb: 4900,
+		GPUAvailable:   false,
+		NetworkStatus:  config.NetworkGood,
+		LatencyMs:      20.0,
+	})
 
 	reqPayload := map[string]interface{}{
 		"studentId": "STU-9921",
@@ -450,7 +459,16 @@ func TestHardPrivacyPolicy_ProhibitsCloudForAllStudentAndProctoringWorkloads(t *
 }
 
 func TestQuestionGenerationRouting_CloudLocalQuotaAndOffline(t *testing.T) {
-	engine, _, netMgr, quotaMgr, _ := setupTestEngine(t)
+	engine, resMon, netMgr, quotaMgr, _ := setupTestEngine(t)
+	resMon.SetSimulationOverride(&resources.ResourceState{
+		CPUUsage:       25.0,
+		RAMUsage:       40.0,
+		RAMTotalMb:     8192,
+		RAMAvailableMb: 4900,
+		GPUAvailable:   false,
+		NetworkStatus:  config.NetworkGood,
+		LatencyMs:      20.0,
+	})
 
 	// 1. CLOUD_API allowed when configured, online, and quota > 0
 	respCloud, err := engine.Route(context.Background(), &router.RouteRequest{
