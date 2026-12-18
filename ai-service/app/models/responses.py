@@ -110,6 +110,9 @@ class CommunicationAnalysisResponse(BaseModel):
     pauseCount: int
     fillerWordsMatched: Dict[str, int] = Field(default_factory=dict)
     configuredFillerWords: List[str] = Field(default_factory=list)
+    speakingContinuity: Optional[Dict[str, Any]] = None
+    grammarIndicators: Optional[Dict[str, Any]] = None
+    measurementDisclaimer: Optional[str] = None
 
     # Runtime telemetry
     processingTimeMs: float

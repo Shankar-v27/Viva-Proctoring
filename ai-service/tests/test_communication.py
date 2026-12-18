@@ -23,6 +23,9 @@ def test_communication_analysis_metrics_and_fillers(client):
     assert data["pauseCount"] == 1
     assert data["status"] == "COMPLETED"
     assert data["processingTimeMs"] >= 0
+    assert data["speakingContinuity"]["measurementBasis"] == "HEURISTIC_TEXT_ESTIMATE"
+    assert data["grammarIndicators"]["measurementBasis"] == "HEURISTIC_LEXICAL_STRUCTURE"
+    assert data["grammarIndicators"]["sentenceCount"] >= 1
 
 
 def test_communication_analysis_custom_filler_words_and_segments(client):
@@ -40,6 +43,9 @@ def test_communication_analysis_custom_filler_words_and_segments(client):
     assert data["speakingDurationMs"] == 3500
     assert data["fillerWordCount"] == 1
     assert data["pauseCount"] == 1  # 0.9s gap >= 700ms default threshold
+    assert data["speakingContinuity"]["measurementBasis"] == "MEASURED_SEGMENTS"
+    assert data["speakingContinuity"]["longestPauseMs"] == 900
+    assert data["speakingContinuity"]["activeSpeechMs"] == 2600
 
 
 def test_communication_analysis_rejects_empty_transcript(client):

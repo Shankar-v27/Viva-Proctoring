@@ -6,6 +6,8 @@ from typing import Any, Dict, List, Optional
 from app.core.config import Settings
 from app.models.responses import CommunicationAnalysisResponse
 from app.utils.text import (
+    compute_grammar_indicators,
+    compute_speaking_continuity,
     count_filler_words,
     count_pause_markers,
     count_pauses_from_segments,
@@ -56,6 +58,14 @@ class CommunicationService:
         else:
             pause_count = count_pause_markers(transcript)
 
+        continuity = compute_speaking_continuity(
+            word_count=word_count,
+            duration_ms=duration_ms,
+            segments=segments,
+            pause_count=pause_count,
+        )
+        grammar = compute_grammar_indicators(transcript)
+
         elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
         return CommunicationAnalysisResponse(
             speakingDurationMs=duration_ms,
@@ -65,6 +75,12 @@ class CommunicationService:
             pauseCount=pause_count,
             fillerWordsMatched=matched,
             configuredFillerWords=list(configured_fillers),
+            speakingContinuity=continuity,
+            grammarIndicators=grammar,
+            measurementDisclaimer=(
+                "Duration, word count, WPM, fillers, and segment gaps are measured deterministically; "
+                "continuity estimates without segments and lexical grammar indicators are structural heuristics."
+            ),
             processingTimeMs=elapsed_ms,
             model=self.MODEL_NAME,
             device="cpu",

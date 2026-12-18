@@ -106,8 +106,10 @@ def create_app() -> FastAPI:
             ],
             configuredModels={
                 "vision": {
-                    "faceLightweight": "opencv-haarcascade-frontalface-default",
-                    "faceHigherCapability": "opencv-res10-300x300-ssd (optional)",
+                    "faceDetector": "face_detection_yunet_2023mar.onnx",
+                    "faceDetectorAvailable": (Path(settings.vision_face_embedding_onnx).parent / "face_detection_yunet_2023mar.onnx").is_file(),
+                    "identityRecognizer": Path(settings.vision_face_embedding_onnx).name,
+                    "identityRecognizerAvailable": Path(settings.vision_face_embedding_onnx).is_file(),
                     "objectDetection": Path(settings.vision_object_onnx_path).name,
                     "objectDetectionAvailable": Path(settings.vision_object_onnx_path).is_file(),
                 },
@@ -119,6 +121,7 @@ def create_app() -> FastAPI:
                 "evaluation": {
                     "lightweight": settings.eval_lightweight_model,
                     "higherCapability": settings.eval_high_model,
+                    "ollamaModel": settings.ollama_model,
                     "thresholds": {
                         "high": settings.eval_high_threshold,
                         "medium": settings.eval_medium_threshold,
@@ -129,7 +132,13 @@ def create_app() -> FastAPI:
                     "fillerWordsCount": len(settings.filler_words),
                     "pauseThresholdMs": settings.pause_threshold_ms,
                 },
+                "documents": {
+                    "extractor": "PyMuPDF",
+                    "ocrFallback": "RapidOCR",
+                },
                 "followup": {
+                    "ollamaBaseUrl": settings.ollama_base_url,
+                    "ollamaModel": settings.ollama_model,
                     "localLlmConfigured": bool(llm_path and llm_path.is_file()),
                     "localLlmModel": llm_path.name if llm_path else None,
                     "fallback": "deterministic-viva-template-v1",
