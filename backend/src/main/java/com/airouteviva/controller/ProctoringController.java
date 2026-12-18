@@ -1,6 +1,7 @@
 package com.airouteviva.controller;
 
 import com.airouteviva.dto.request.ProctoringEventRequest;
+import com.airouteviva.dto.request.ResolveIncidentRequest;
 import com.airouteviva.dto.response.ProctoringEventResponse;
 import com.airouteviva.entity.enums.EventSeverity;
 import com.airouteviva.entity.enums.ProctoringEventType;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/proctoring")
@@ -77,5 +79,23 @@ public class ProctoringController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + fileResource.getFilename() + "\"")
                 .contentType(mediaType)
                 .body(fileResource);
+    }
+
+    @PatchMapping("/events/{eventId}/resolve")
+    @Operation(summary = "Resolve proctoring incident", description = "Updates incident resolution status (OPEN, ACKNOWLEDGED, RESOLVED, DISMISSED) by management")
+    public ResponseEntity<ProctoringEventResponse> resolveIncident(
+            @PathVariable String eventId,
+            @Valid @RequestBody ResolveIncidentRequest request
+    ) {
+        return ResponseEntity.ok(proctoringService.resolveIncident(eventId, request));
+    }
+
+    @PostMapping("/{sessionId}/telemetry")
+    @Operation(summary = "Publish live session device and question telemetry", description = "Broadcasts real camera, microphone, and current question progress over WebSocket to monitoring consoles")
+    public ResponseEntity<Map<String, Object>> publishTelemetry(
+            @PathVariable String sessionId,
+            @RequestBody Map<String, Object> telemetry
+    ) {
+        return ResponseEntity.ok(proctoringService.publishLiveTelemetry(sessionId, telemetry));
     }
 }

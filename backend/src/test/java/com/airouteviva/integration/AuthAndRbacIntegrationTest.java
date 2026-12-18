@@ -21,6 +21,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -187,5 +188,44 @@ class AuthAndRbacIntegrationTest {
         mockMvc.perform(post("/api/viva/sessions/" + otherSession.getSessionId() + "/start")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + stu101Token))
                 .andExpect(status().isForbidden());
+
+        // Student telemetry works on own session and is forbidden on other student's session
+        mockMvc.perform(post("/api/proctoring/" + ownSession.getSessionId() + "/telemetry")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + stu101Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"cameraStatus\":\"granted\",\"micStatus\":\"granted\",\"currentQuestionIndex\":0,\"totalQuestions\":1}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.telemetry").value(true));
+
+        mockMvc.perform(post("/api/proctoring/" + otherSession.getSessionId() + "/telemetry")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + stu101Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"cameraStatus\":\"granted\"}"))
+                .andExpect(status().isForbidden());
+
+        // Create incident, verify default OPEN resolutionStatus, student cannot resolve (403), teacher resolves (200)
+        String teacherToken = loginAndExtractToken("/api/auth/management/login", "teacher", "Teacher@123");
+        MvcResult evtRes = mockMvc.perform(post("/api/proctoring/events")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + stu101Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sessionId\":\"" + ownSession.getSessionId() + "\",\"eventType\":\"MULTIPLE_FACE\",\"severity\":\"WARNING\",\"description\":\"Two people spotted\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.resolutionStatus").value("OPEN"))
+                .andReturn();
+        String eventId = objectMapper.readTree(evtRes.getResponse().getContentAsString()).get("eventId").asText();
+
+        mockMvc.perform(patch("/api/proctoring/events/" + eventId + "/resolve")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + stu101Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"RESOLVED\",\"resolutionNote\":\"False trigger\"}"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(patch("/api/proctoring/events/" + eventId + "/resolve")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + teacherToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"RESOLVED\",\"resolutionNote\":\"Verified background reflection\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.resolutionStatus").value("RESOLVED"))
+                .andExpect(jsonPath("$.resolvedBy").value("teacher"));
     }
 }

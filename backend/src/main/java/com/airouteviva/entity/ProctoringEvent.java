@@ -1,6 +1,7 @@
 package com.airouteviva.entity;
 
 import com.airouteviva.entity.enums.EventSeverity;
+import com.airouteviva.entity.enums.IncidentResolutionStatus;
 import com.airouteviva.entity.enums.ProctoringEventType;
 import jakarta.persistence.*;
 import java.time.Instant;
@@ -40,6 +41,19 @@ public class ProctoringEvent {
     @Column(name = "evidence_id", length = 64)
     private String evidenceId;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "resolution_status", nullable = false, length = 32)
+    private IncidentResolutionStatus resolutionStatus = IncidentResolutionStatus.OPEN;
+
+    @Column(name = "resolved_by", length = 64)
+    private String resolvedBy;
+
+    @Column(name = "resolved_at")
+    private Instant resolvedAt;
+
+    @Column(name = "resolution_note", length = 512)
+    private String resolutionNote;
+
     public ProctoringEvent() {
     }
 
@@ -50,6 +64,7 @@ public class ProctoringEvent {
         this.severity = severity != null ? severity : EventSeverity.INFO;
         this.description = description;
         this.evidenceId = evidenceId;
+        this.resolutionStatus = IncidentResolutionStatus.OPEN;
         this.timestamp = Instant.now();
     }
 
@@ -60,6 +75,9 @@ public class ProctoringEvent {
         }
         if (this.severity == null) {
             this.severity = EventSeverity.INFO;
+        }
+        if (this.resolutionStatus == null) {
+            this.resolutionStatus = IncidentResolutionStatus.OPEN;
         }
     }
 
@@ -125,5 +143,37 @@ public class ProctoringEvent {
 
     public void setEvidenceId(String evidenceId) {
         this.evidenceId = evidenceId;
+    }
+
+    public IncidentResolutionStatus getResolutionStatus() {
+        return resolutionStatus;
+    }
+
+    public void setResolutionStatus(IncidentResolutionStatus resolutionStatus) {
+        this.resolutionStatus = resolutionStatus;
+    }
+
+    public String getResolvedBy() {
+        return resolvedBy;
+    }
+
+    public void setResolvedBy(String resolvedBy) {
+        this.resolvedBy = resolvedBy;
+    }
+
+    public Instant getResolvedAt() {
+        return resolvedAt;
+    }
+
+    public void setResolvedAt(Instant resolvedAt) {
+        this.resolvedAt = resolvedAt;
+    }
+
+    public String getResolutionNote() {
+        return resolutionNote;
+    }
+
+    public void setResolutionNote(String resolutionNote) {
+        this.resolutionNote = resolutionNote;
     }
 }

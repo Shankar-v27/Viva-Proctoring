@@ -1,6 +1,7 @@
 package com.airouteviva.dto.response;
 
 import com.airouteviva.entity.enums.EventSeverity;
+import com.airouteviva.entity.enums.IncidentResolutionStatus;
 import com.airouteviva.entity.enums.ProctoringEventType;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
@@ -17,6 +18,10 @@ public class ProctoringEventResponse {
     private String evidenceUrl;
     private Object visionAnalysis;
     private String routingPath;
+    private IncidentResolutionStatus resolutionStatus;
+    private String resolvedBy;
+    private Instant resolvedAt;
+    private String resolutionNote;
 
     public ProctoringEventResponse() {
     }
@@ -110,5 +115,37 @@ public class ProctoringEventResponse {
 
     public void setRoutingPath(String routingPath) {
         this.routingPath = routingPath;
+    }
+
+    public IncidentResolutionStatus getResolutionStatus() {
+        return resolutionStatus;
+    }
+
+    public void setResolutionStatus(IncidentResolutionStatus resolutionStatus) {
+        this.resolutionStatus = resolutionStatus;
+    }
+
+    public String getResolvedBy() {
+        return resolvedBy;
+    }
+
+    public void setResolvedBy(String resolvedBy) {
+        this.resolvedBy = resolvedBy;
+    }
+
+    public Instant getResolvedAt() {
+        return resolvedAt;
+    }
+
+    public void setResolvedAt(Instant resolvedAt) {
+        this.resolvedAt = resolvedAt;
+    }
+
+    public String getResolutionNote() {
+        return resolutionNote;
+    }
+
+    public void setResolutionNote(String resolutionNote) {
+        this.resolutionNote = resolutionNote;
     }
 }

@@ -2,6 +2,7 @@ package com.airouteviva.service;
 
 import com.airouteviva.client.python.dto.VisionAnalysisResponse;
 import com.airouteviva.dto.request.ProctoringEventRequest;
+import com.airouteviva.dto.request.ResolveIncidentRequest;
 import com.airouteviva.dto.response.AIOrchestrationResult;
 import com.airouteviva.dto.response.ProctoringEventResponse;
 import com.airouteviva.entity.Evidence;
@@ -10,6 +11,7 @@ import com.airouteviva.entity.Student;
 import com.airouteviva.entity.VivaSession;
 import com.airouteviva.entity.enums.Complexity;
 import com.airouteviva.entity.enums.EventSeverity;
+import com.airouteviva.entity.enums.IncidentResolutionStatus;
 import com.airouteviva.entity.enums.Priority;
 import com.airouteviva.entity.enums.ProctoringEventType;
 import com.airouteviva.entity.enums.WorkloadType;
@@ -18,6 +20,7 @@ import com.airouteviva.repository.EvidenceRepository;
 import com.airouteviva.repository.ProctoringEventRepository;
 import com.airouteviva.repository.StudentRepository;
 import com.airouteviva.repository.VivaSessionRepository;
+import com.airouteviva.security.AuthenticatedUser;
 import com.airouteviva.security.SecurityUtils;
 import com.airouteviva.websocket.VivaEventPublisher;
 import org.slf4j.Logger;
@@ -396,6 +399,48 @@ public class ProctoringService {
         return new FileSystemResource(file);
     }
 
+    @Transactional
+    public ProctoringEventResponse resolveIncident(String eventId, ResolveIncidentRequest request) {
+        ProctoringEvent event = eventRepository.findByEventId(eventId)
+                .orElseThrow(() -> new ResourceNotFoundException("Proctoring event not found: " + eventId));
+        IncidentResolutionStatus targetStatus = request.getStatus();
+        event.setResolutionStatus(targetStatus);
+        if (targetStatus == IncidentResolutionStatus.OPEN) {
+            event.setResolvedBy(null);
+            event.setResolvedAt(null);
+        } else {
+            String actor = SecurityUtils.getCurrentUser()
+                    .map(AuthenticatedUser::getUsername)
+                    .orElse("management");
+            event.setResolvedBy(actor);
+            event.setResolvedAt(Instant.now());
+        }
+        event.setResolutionNote(request.getResolutionNote() != null ? request.getResolutionNote().trim() : null);
+        event = eventRepository.save(event);
+        ProctoringEventResponse response = mapToResponse(event);
+        eventPublisher.publishProctoringEvent(event.getSessionId(), event.getEventId(), response);
+        return response;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> publishLiveTelemetry(String sessionId, Map<String, Object> rawTelemetry) {
+        validateSafeSessionId(sessionId);
+        VivaSession session = sessionRepository.findBySessionId(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Session not found: " + sessionId));
+        SecurityUtils.assertStudentOwnsResource(session.getStudentId());
+
+        Map<String, Object> payload = new HashMap<>();
+        if (rawTelemetry != null) {
+            payload.putAll(rawTelemetry);
+        }
+        payload.put("telemetry", true);
+        payload.put("sessionId", sessionId);
+        payload.put("studentId", session.getStudentId());
+        payload.put("updatedAt", Instant.now().toString());
+        eventPublisher.publishProctoringEvent(sessionId, null, payload);
+        return payload;
+    }
+
     private WorkloadType mapEventToWorkload(ProctoringEventRequest req) {
         return switch (req.getEventType()) {
             case IDENTITY_VERIFIED, IDENTITY_FAILED -> WorkloadType.IDENTITY_VERIFICATION;
@@ -411,7 +456,7 @@ public class ProctoringService {
                 ? "/api/proctoring/evidence/" + event.getEvidenceId()
                 : null;
 
-        return new ProctoringEventResponse(
+        ProctoringEventResponse resp = new ProctoringEventResponse(
                 event.getEventId(),
                 event.getSessionId(),
                 event.getEventType(),
@@ -421,6 +466,11 @@ public class ProctoringService {
                 event.getEvidenceId(),
                 evidenceUrl
         );
+        resp.setResolutionStatus(event.getResolutionStatus() != null ? event.getResolutionStatus() : IncidentResolutionStatus.OPEN);
+        resp.setResolvedBy(event.getResolvedBy());
+        resp.setResolvedAt(event.getResolvedAt());
+        resp.setResolutionNote(event.getResolutionNote());
+        return resp;
     }
 
     private void validateSafeSessionId(String sessionId) {
