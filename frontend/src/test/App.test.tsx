@@ -395,6 +395,8 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
         severity: 'CRITICAL',
         description: 'Cell phone spotted',
         timestamp: new Date().toISOString(),
+        evidenceId: 'EVD-IMG-1',
+        clipEvidenceId: 'EVD-CLIP-1',
         resolutionStatus: 'OPEN',
       },
     ]);
@@ -414,6 +416,7 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
     await waitFor(() => {
       expect(screen.getByText('Cell phone spotted')).toBeInTheDocument();
       expect(screen.getByText('OPEN')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Clip' })).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Resolve' }));

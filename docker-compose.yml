@@ -1,20 +1,62 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:16-alpine
     container_name: viva-postgres
     environment:
       POSTGRES_DB: viva_proctoring
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_USER: ${DB_USERNAME:-viva_app}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d viva_proctoring"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-viva_app} -d viva_proctoring"]
       interval: 5s
+      timeout: 5s
+      retries: 5
+
+  go-router:
+    build:
+      context: .
+      dockerfile: Dockerfile.router
+    container_name: viva-go-router
+    environment:
+      SERVER_PORT: 8082
+      SPRING_BOOT_URL: http://spring-boot:8080
+      MOCK_EXECUTION: "false"
+      QUOTA_LIMIT: ${GO_QUOTA_LIMIT:-50}
+    ports:
+      - "8082:8082"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  python-ai:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    container_name: viva-python-ai
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8001
+      AI_DEVICE: ${AI_DEVICE:-cpu}
+      OFFLINE_MODE: ${OFFLINE_MODE:-false}
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./ai-service/models:/app/models
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8001/health')\" || exit 1"]
+      interval: 10s
       timeout: 5s
       retries: 5
 
@@ -27,23 +69,55 @@ services:
       - "8080:8080"
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/viva_proctoring
-      DB_USERNAME: postgres
-      DB_PASSWORD: postgres
-      GO_ROUTER_URL: http://host.docker.internal:8082
-      AI_VISION_URL: http://host.docker.internal:8001/vision
-      AI_SPEECH_URL: http://host.docker.internal:8001/speech
-      AI_EVALUATION_URL: http://host.docker.internal:8001/answer
-      AI_COMMUNICATION_URL: http://host.docker.internal:8001/communication
-      AI_FOLLOWUP_URL: http://host.docker.internal:8001/followup
+      DB_USERNAME: ${DB_USERNAME:-viva_app}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      JWT_SECRET: ${JWT_SECRET:-ai-route-viva-local-dev-jwt-secret-key-change-in-production-32bytes}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000}
+      GO_ROUTER_URL: http://go-router:8082
+      AI_VISION_URL: http://python-ai:8001/vision
+      AI_SPEECH_URL: http://python-ai:8001/speech
+      AI_EVALUATION_URL: http://python-ai:8001/answer
+      AI_COMMUNICATION_URL: http://python-ai:8001/communication
+      AI_FOLLOWUP_URL: http://python-ai:8001/followup
+      AI_DOCUMENTS_URL: http://python-ai:8001/documents
+      AI_QUESTIONS_URL: http://python-ai:8001/questions
       PYTHON_STUB_ENABLED: "false"
+      CLOUD_LLM_PROVIDER: ${CLOUD_LLM_PROVIDER:-auto}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.0-flash}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.1-8b-instant}
       EVIDENCE_STORAGE_PATH: /app/data/evidence
     volumes:
       - ./data/evidence:/app/data/evidence
     depends_on:
       postgres:
         condition: service_healthy
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      go-router:
+        condition: service_started
+      python-ai:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: viva-frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      - spring-boot
+      - python-ai
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ollama"]
+    container_name: viva-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
 
 volumes:
   postgres_data:
+  ollama_data:

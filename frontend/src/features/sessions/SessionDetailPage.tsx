@@ -381,7 +381,10 @@ export const SessionDetailPage: React.FC = () => {
                       </div>
                     </div>
                     <p className="text-xs text-muted">{ev.description}</p>
-                    <p className="text-[10px] font-mono text-muted">{formatTimestamp(ev.timestamp)}</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[10px] font-mono text-muted">{formatTimestamp(ev.timestamp)}</p>
+                      {ev.clipEvidenceId && <Badge variant="violet">Video Clip Saved</Badge>}
+                    </div>
                   </div>
                 </div>
               ))}
