@@ -12,6 +12,10 @@ public class VivaSessionResponse {
     private Instant startedAt;
     private Instant endedAt;
     private Instant createdAt;
+    private Integer timeLimitMinutes;
+    private Integer maxQuestions;
+    private Integer maxFollowups;
+    private Boolean proctoringRequired;
     private List<VivaQuestionResponse> questions;
 
     public VivaSessionResponse() {
@@ -90,5 +94,37 @@ public class VivaSessionResponse {
 
     public void setQuestions(List<VivaQuestionResponse> questions) {
         this.questions = questions;
+    }
+
+    public Integer getTimeLimitMinutes() {
+        return timeLimitMinutes;
+    }
+
+    public void setTimeLimitMinutes(Integer timeLimitMinutes) {
+        this.timeLimitMinutes = timeLimitMinutes;
+    }
+
+    public Integer getMaxQuestions() {
+        return maxQuestions;
+    }
+
+    public void setMaxQuestions(Integer maxQuestions) {
+        this.maxQuestions = maxQuestions;
+    }
+
+    public Integer getMaxFollowups() {
+        return maxFollowups;
+    }
+
+    public void setMaxFollowups(Integer maxFollowups) {
+        this.maxFollowups = maxFollowups;
+    }
+
+    public Boolean getProctoringRequired() {
+        return proctoringRequired;
+    }
+
+    public void setProctoringRequired(Boolean proctoringRequired) {
+        this.proctoringRequired = proctoringRequired;
     }
 }

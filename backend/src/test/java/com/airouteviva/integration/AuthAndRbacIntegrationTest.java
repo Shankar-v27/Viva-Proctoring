@@ -1,0 +1,191 @@
+package com.airouteviva.integration;
+
+import com.airouteviva.dto.request.CreateQuestionRequest;
+import com.airouteviva.dto.request.CreateSessionRequest;
+import com.airouteviva.dto.request.CreateStudentRequest;
+import com.airouteviva.service.StudentService;
+import com.airouteviva.service.VivaSessionService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class AuthAndRbacIntegrationTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private StudentService studentService;
+
+    @Autowired
+    private VivaSessionService sessionService;
+
+    private String loginAndExtractToken(String endpoint, String username, String password) throws Exception {
+        MvcResult result = mockMvc.perform(post(endpoint)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andReturn();
+        JsonNode root = objectMapper.readTree(result.getResponse().getContentAsString());
+        return root.get("token").asText();
+    }
+
+    @Test
+    void managementAndStudentLoginEnforcePortalSeparation() throws Exception {
+        // Admin & Teacher succeed on management login
+        String adminToken = loginAndExtractToken("/api/auth/management/login", "admin", "Admin@123");
+        String teacherToken = loginAndExtractToken("/api/auth/management/login", "teacher", "Teacher@123");
+        assertNotNull(adminToken);
+        assertNotNull(teacherToken);
+
+        // Student succeeds on student login
+        String studentToken = loginAndExtractToken("/api/auth/student/login", "STU-101", "Student@123");
+        assertNotNull(studentToken);
+
+        // Student cannot log in via management login
+        mockMvc.perform(post("/api/auth/management/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"STU-101\",\"password\":\"Student@123\"}"))
+                .andExpect(status().isForbidden());
+
+        // Teacher/Admin cannot log in via student login
+        mockMvc.perform(post("/api/auth/student/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"teacher\",\"password\":\"Teacher@123\"}"))
+                .andExpect(status().isForbidden());
+
+        // Wrong password returns 401
+        mockMvc.perform(post("/api/auth/student/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"STU-101\",\"password\":\"WrongPass\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void unauthenticatedRequestsRejectedWith401AndInvalidJwtRejected() throws Exception {
+        mockMvc.perform(get("/api/students"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/viva/sessions/my"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/auth/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer invalid.jwt.token"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void rbacPreventsStudentFromManagementApisAndTeacherFromAdminApis() throws Exception {
+        String adminToken = loginAndExtractToken("/api/auth/management/login", "admin", "Admin@123");
+        String teacherToken = loginAndExtractToken("/api/auth/management/login", "teacher", "Teacher@123");
+        String studentToken = loginAndExtractToken("/api/auth/student/login", "STU-101", "Student@123");
+
+        // Admin can access /api/admin/users
+        mockMvc.perform(get("/api/admin/users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk());
+
+        // Teacher is forbidden from /api/admin/users
+        mockMvc.perform(get("/api/admin/users")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + teacherToken))
+                .andExpect(status().isForbidden());
+
+        // Teacher can list students and access routing dashboard
+        mockMvc.perform(get("/api/students")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + teacherToken))
+                .andExpect(status().isOk());
+
+        // Student is forbidden from management APIs
+        mockMvc.perform(get("/api/students")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/students")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"studentId\":\"STU-HACK\",\"name\":\"Hacker\"}"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/routing/live/metrics")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/viva/sessions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"studentId\":\"STU-101\",\"topic\":\"OS\",\"questions\":[]}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void studentOwnershipEnforcedAcrossSessionsAndRecords() throws Exception {
+        CreateStudentRequest otherReq = new CreateStudentRequest("STU-OTHER-99", "Other Student");
+        otherReq.setPassword("Other@123");
+        studentService.createStudent(otherReq);
+
+        var otherSession = sessionService.createSession(new CreateSessionRequest(
+                "STU-OTHER-99",
+                "Database Internals",
+                List.of(new CreateQuestionRequest("What is B+Tree?", 1, "STANDARD", "Balanced tree index"))
+        ));
+        var ownSession = sessionService.createSession(new CreateSessionRequest(
+                "STU-101",
+                "Computer Networks",
+                List.of(new CreateQuestionRequest("Explain TCP congestion control.", 1, "STANDARD", "AIMD slow start"))
+        ));
+
+        String stu101Token = loginAndExtractToken("/api/auth/student/login", "STU-101", "Student@123");
+
+        // STU-101 can view own profile and own session (with referenceAnswer stripped!)
+        mockMvc.perform(get("/api/students/STU-101")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + stu101Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.studentId").value("STU-101"));
+
+        mockMvc.perform(get("/api/viva/sessions/my")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + stu101Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].sessionId").value(ownSession.getSessionId()));
+
+        mockMvc.perform(get("/api/viva/sessions/" + ownSession.getSessionId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + stu101Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.questions[0].referenceAnswer").doesNotExist());
+
+        // STU-101 cannot view another student's profile or session
+        mockMvc.perform(get("/api/students/STU-OTHER-99")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + stu101Token))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/viva/sessions/" + otherSession.getSessionId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + stu101Token))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/viva/sessions/" + otherSession.getSessionId() + "/start")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + stu101Token))
+                .andExpect(status().isForbidden());
+    }
+}

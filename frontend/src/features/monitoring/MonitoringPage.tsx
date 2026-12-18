@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
-import { Activity, AlertTriangle, Eye, Radio, ShieldCheck, Trash2, Video } from 'lucide-react';
+import { Activity, AlertTriangle, Eye, Image as ImageIcon, Radio, ShieldCheck, Trash2, Video, X } from 'lucide-react';
+import { apiClient } from '@/lib/api/client';
 import { getSessionProctoringEvents } from '@/lib/api/endpoints';
 import { useKnownSessions } from '@/hooks/useKnownSessions';
 import { useVivaSocket } from '@/lib/websocket/VivaSocketProvider';
@@ -28,6 +29,25 @@ export const MonitoringPage: React.FC = () => {
 
   const [selectedSessionId, setSelectedSessionId] = useState<string>('');
   const [eventFilter, setEventFilter] = useState<'ALL' | WebSocketEventType>('ALL');
+  const [previewEvidence, setPreviewEvidence] = useState<{ evidenceId: string; url: string; desc: string } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewEvidence?.url) URL.revokeObjectURL(previewEvidence.url);
+    };
+  }, [previewEvidence]);
+
+  const openEvidenceModal = async (evidenceId: string, desc: string) => {
+    try {
+      const { data } = await apiClient.get<Blob>(`/api/proctoring/evidence/${encodeURIComponent(evidenceId)}`, {
+        responseType: 'blob',
+      });
+      const url = URL.createObjectURL(data);
+      setPreviewEvidence({ evidenceId, url, desc });
+    } catch {
+      setPreviewEvidence(null);
+    }
+  };
 
   const activeOrFirstId = selectedSessionId || sessions.find((s) => s.status === 'ACTIVE')?.sessionId || sessions[0]?.sessionId || '';
 
@@ -121,7 +141,7 @@ export const MonitoringPage: React.FC = () => {
                       <div className="flex items-center gap-2">
                         {s.status === 'ACTIVE' && (
                           <Link
-                            to={`/exam/${s.sessionId}`}
+                            to={`/management/sessions/${s.sessionId}`}
                             onClick={(e) => e.stopPropagation()}
                             className="inline-flex items-center gap-1 text-violet-300 hover:underline"
                           >
@@ -130,7 +150,7 @@ export const MonitoringPage: React.FC = () => {
                           </Link>
                         )}
                         <Link
-                          to={`/sessions/${s.sessionId}`}
+                          to={`/management/sessions/${s.sessionId}`}
                           onClick={(e) => e.stopPropagation()}
                           className="inline-flex items-center gap-1 text-cyan-300 hover:underline"
                         >
@@ -161,14 +181,26 @@ export const MonitoringPage: React.FC = () => {
                 <p className="text-[11px] text-muted">No warning or violation events reported by Spring Boot for this session.</p>
               ) : (
                 <div className="space-y-1.5">
-                  {flaggedEvents.slice(0, 4).map((ev) => (
-                    <div key={ev.eventId} className="rounded-lg border border-amber-500/25 bg-amber-500/5 px-2.5 py-2 text-xs">
-                      <div className="flex items-center justify-between">
+                  {flaggedEvents.slice(0, 6).map((ev, idx) => (
+                    <div key={ev.eventId ?? `flag-${idx}`} className="rounded-lg border border-amber-500/25 bg-amber-500/5 px-2.5 py-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="font-medium text-amber-200 flex items-center gap-1">
                           <AlertTriangle className="w-3 h-3" />
                           {ev.eventType}
                         </span>
-                        <SeverityBadge severity={ev.severity} />
+                        <div className="flex items-center gap-1.5">
+                          {ev.evidenceId && (
+                            <button
+                              type="button"
+                              onClick={() => openEvidenceModal(ev.evidenceId!, ev.description)}
+                              className="inline-flex items-center gap-1 rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-[10px] text-cyan-200 hover:bg-cyan-500/20"
+                            >
+                              <ImageIcon className="w-2.5 h-2.5" />
+                              Snapshot
+                            </button>
+                          )}
+                          <SeverityBadge severity={ev.severity} />
+                        </div>
                       </div>
                       <p className="text-[11px] text-muted mt-0.5">{ev.description}</p>
                     </div>
@@ -245,6 +277,30 @@ export const MonitoringPage: React.FC = () => {
           )}
         </Panel>
       </div>
+
+      {/* Authenticated Evidence Snapshot Modal */}
+      {previewEvidence && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <Panel className="max-w-lg w-full p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-ink font-mono">{previewEvidence.evidenceId}</span>
+              <button
+                type="button"
+                onClick={() => setPreviewEvidence(null)}
+                className="rounded-md p-1 text-muted hover:text-ink"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={previewEvidence.url}
+              alt={previewEvidence.desc}
+              className="w-full rounded-lg border border-border object-contain max-h-96 bg-black"
+            />
+            <p className="text-xs text-muted">{previewEvidence.desc}</p>
+          </Panel>
+        </div>
+      )}
     </motion.div>
   );
 };

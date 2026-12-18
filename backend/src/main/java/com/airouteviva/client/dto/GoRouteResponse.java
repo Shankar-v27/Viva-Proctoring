@@ -9,6 +9,11 @@ public class GoRouteResponse {
     private String requestId;
     private String selectedPath;
     private String reasoning;
+    private String reasonCode;
+    private Boolean privacyRestricted;
+    private Boolean fallbackUsed;
+    private String providerOrModel;
+    private Double routingLatencyMs;
     private Double latencyMs;
     private Double estimatedCost;
     private GoResourceState resourceState;
@@ -45,6 +50,46 @@ public class GoRouteResponse {
 
     public void setReasoning(String reasoning) {
         this.reasoning = reasoning;
+    }
+
+    public String getReasonCode() {
+        return reasonCode;
+    }
+
+    public void setReasonCode(String reasonCode) {
+        this.reasonCode = reasonCode;
+    }
+
+    public Boolean getPrivacyRestricted() {
+        return privacyRestricted;
+    }
+
+    public void setPrivacyRestricted(Boolean privacyRestricted) {
+        this.privacyRestricted = privacyRestricted;
+    }
+
+    public Boolean getFallbackUsed() {
+        return fallbackUsed;
+    }
+
+    public void setFallbackUsed(Boolean fallbackUsed) {
+        this.fallbackUsed = fallbackUsed;
+    }
+
+    public String getProviderOrModel() {
+        return providerOrModel;
+    }
+
+    public void setProviderOrModel(String providerOrModel) {
+        this.providerOrModel = providerOrModel;
+    }
+
+    public Double getRoutingLatencyMs() {
+        return routingLatencyMs;
+    }
+
+    public void setRoutingLatencyMs(Double routingLatencyMs) {
+        this.routingLatencyMs = routingLatencyMs;
     }
 
     public Double getLatencyMs() {

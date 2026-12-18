@@ -31,6 +31,18 @@ public class VivaSessionController {
         this.sessionService = sessionService;
     }
 
+    @GetMapping
+    @Operation(summary = "List all viva sessions", description = "Management-only endpoint returning all viva sessions")
+    public ResponseEntity<List<VivaSessionResponse>> listAllSessions() {
+        return ResponseEntity.ok(sessionService.listAllSessions());
+    }
+
+    @GetMapping("/my")
+    @Operation(summary = "List assigned viva sessions for authenticated student", description = "Student-only endpoint returning assigned viva sessions")
+    public ResponseEntity<List<VivaSessionResponse>> getMySessions() {
+        return ResponseEntity.ok(sessionService.getMySessions());
+    }
+
     @PostMapping
     @Operation(summary = "Create viva session", description = "Initializes a new viva examination session with optional question set")
     public ResponseEntity<VivaSessionResponse> createSession(@Valid @RequestBody CreateSessionRequest request) {
@@ -77,10 +89,11 @@ public class VivaSessionController {
             @RequestParam("questionId") String questionId,
             @RequestPart("audio") MultipartFile audio,
             @RequestParam(value = "language", required = false) String language,
-            @RequestParam(value = "referenceAnswer", required = false) String referenceAnswer
+            @RequestParam(value = "referenceAnswer", required = false) String referenceAnswer,
+            @RequestParam(value = "durationMs", required = false) Long durationMs
     ) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(sessionService.submitAudioAnswer(sessionId, questionId, audio, language, referenceAnswer));
+                .body(sessionService.submitAudioAnswer(sessionId, questionId, audio, language, referenceAnswer, durationMs));
     }
 
     @PostMapping("/{sessionId}/followup")

@@ -1,10 +1,12 @@
 package com.airouteviva.service;
 
+import com.airouteviva.client.python.dto.VisionAnalysisResponse;
 import com.airouteviva.dto.request.ProctoringEventRequest;
 import com.airouteviva.dto.response.AIOrchestrationResult;
 import com.airouteviva.dto.response.ProctoringEventResponse;
 import com.airouteviva.entity.Evidence;
 import com.airouteviva.entity.ProctoringEvent;
+import com.airouteviva.entity.Student;
 import com.airouteviva.entity.VivaSession;
 import com.airouteviva.entity.enums.Complexity;
 import com.airouteviva.entity.enums.EventSeverity;
@@ -14,7 +16,9 @@ import com.airouteviva.entity.enums.WorkloadType;
 import com.airouteviva.exception.ResourceNotFoundException;
 import com.airouteviva.repository.EvidenceRepository;
 import com.airouteviva.repository.ProctoringEventRepository;
+import com.airouteviva.repository.StudentRepository;
 import com.airouteviva.repository.VivaSessionRepository;
+import com.airouteviva.security.SecurityUtils;
 import com.airouteviva.websocket.VivaEventPublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -63,6 +67,7 @@ public class ProctoringService {
     private final ProctoringEventRepository eventRepository;
     private final EvidenceRepository evidenceRepository;
     private final VivaSessionRepository sessionRepository;
+    private final StudentRepository studentRepository;
     private final AIOrchestrationService aiOrchestrationService;
     private final VivaEventPublisher eventPublisher;
     private final String evidenceStoragePath;
@@ -71,6 +76,7 @@ public class ProctoringService {
             ProctoringEventRepository eventRepository,
             EvidenceRepository evidenceRepository,
             VivaSessionRepository sessionRepository,
+            StudentRepository studentRepository,
             AIOrchestrationService aiOrchestrationService,
             VivaEventPublisher eventPublisher,
             @Value("${app.evidence.storage-path:./data/evidence}") String evidenceStoragePath
@@ -78,6 +84,7 @@ public class ProctoringService {
         this.eventRepository = eventRepository;
         this.evidenceRepository = evidenceRepository;
         this.sessionRepository = sessionRepository;
+        this.studentRepository = studentRepository;
         this.aiOrchestrationService = aiOrchestrationService;
         this.eventPublisher = eventPublisher;
         this.evidenceStoragePath = evidenceStoragePath;
@@ -101,10 +108,24 @@ public class ProctoringService {
             EventSeverity severity,
             String description
     ) {
+        return analyzeImageUpload(sessionId, image, referenceImage, eventType, severity, description, true, true);
+    }
+
+    @Transactional
+    public ProctoringEventResponse analyzeImageUpload(
+            String sessionId,
+            MultipartFile image,
+            MultipartFile referenceImage,
+            ProctoringEventType eventType,
+            EventSeverity severity,
+            String description,
+            boolean persistNormal,
+            boolean recordIncident
+    ) {
         validateSafeSessionId(sessionId);
-        if (!sessionRepository.existsBySessionId(sessionId)) {
-            throw new ResourceNotFoundException("Session not found: " + sessionId);
-        }
+        VivaSession session = sessionRepository.findBySessionId(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Session not found: " + sessionId));
+        SecurityUtils.assertStudentOwnsResource(session.getStudentId());
         if (eventType == null) {
             throw new IllegalArgumentException("eventType is required");
         }
@@ -121,6 +142,8 @@ public class ProctoringService {
         );
         req.setEvidenceBase64(Base64.getEncoder().encodeToString(validatedImage.bytes()));
         req.setFileType(validatedImage.mimeType());
+        req.setPersistNormal(persistNormal);
+        req.setRecordIncident(recordIncident);
         if (validatedRef != null) {
             req.setReferenceImageBase64(Base64.getEncoder().encodeToString(validatedRef.bytes()));
         }
@@ -130,64 +153,39 @@ public class ProctoringService {
     @Transactional
     public ProctoringEventResponse recordEvent(ProctoringEventRequest request) {
         validateSafeSessionId(request.getSessionId());
+        var sessionOpt = sessionRepository.findBySessionId(request.getSessionId());
+        sessionOpt.ifPresent(s -> SecurityUtils.assertStudentOwnsResource(s.getStudentId()));
 
         String eventId = "EVT-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
         String evidenceId = null;
         String cleanEvidenceBase64 = stripDataUriPrefix(request.getEvidenceBase64());
         String cleanReferenceBase64 = stripDataUriPrefix(request.getReferenceImageBase64());
 
-        // 1. Validate & store evidence safely without trusting client filenames
+        byte[] evidenceBytes = null;
+        String evidenceMime = null;
         if (cleanEvidenceBase64 != null && !cleanEvidenceBase64.isBlank()) {
-            String normalizedMime = normalizeMimeType(request.getFileType(), true);
-            byte[] data = decodeAndValidateBase64(cleanEvidenceBase64, "evidenceBase64");
-
-            evidenceId = "EVD-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-            String safeExtension = MIME_TO_EXTENSION.getOrDefault(normalizedMime, ".jpg");
-            String safeFileName = evidenceId + safeExtension;
-
-            Path baseDir = Paths.get(evidenceStoragePath).toAbsolutePath().normalize();
-            Path sessionDir = baseDir.resolve(request.getSessionId()).normalize();
-            if (!sessionDir.startsWith(baseDir)) {
-                throw new IllegalArgumentException("Invalid session storage path");
-            }
-
-            try {
-                Files.createDirectories(sessionDir);
-                Path filePath = sessionDir.resolve(safeFileName).normalize();
-                if (!filePath.startsWith(sessionDir)) {
-                    throw new IllegalArgumentException("Invalid evidence file path");
-                }
-                Files.write(filePath, data);
-
-                Evidence evidence = new Evidence(
-                        evidenceId,
-                        request.getSessionId(),
-                        eventId,
-                        safeFileName,
-                        filePath.toString(),
-                        normalizedMime,
-                        Instant.now()
-                );
-                evidenceRepository.save(evidence);
-                log.info("Saved evidence {} ({} bytes) for event {}", evidenceId, data.length, eventId);
-            } catch (IllegalArgumentException ex) {
-                throw ex;
-            } catch (Exception ex) {
-                log.error("Failed to store evidence file for event {}: {}", eventId, ex.getMessage());
-                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to persist evidence media");
-            }
+            evidenceMime = normalizeMimeType(request.getFileType(), true);
+            evidenceBytes = decodeAndValidateBase64(cleanEvidenceBase64, "evidenceBase64");
         }
 
-        // 2. Trigger AI verification workload through Go Router when image payload is attached
+        // 1. Trigger AI verification workload through Go Router when image payload is attached
         WorkloadType aiWorkload = mapEventToWorkload(request);
         AIOrchestrationResult aiResult = null;
         if (aiWorkload != null && cleanEvidenceBase64 != null && !cleanEvidenceBase64.isBlank()) {
             String candidateId = request.getCandidateId();
-            if (candidateId == null || candidateId.isBlank()) {
-                candidateId = sessionRepository.findBySessionId(request.getSessionId())
-                        .map(VivaSession::getStudentId)
-                        .orElse("candidate");
+            if ((candidateId == null || candidateId.isBlank()) && sessionOpt.isPresent()) {
+                candidateId = sessionOpt.get().getStudentId();
             }
+            if (candidateId == null || candidateId.isBlank()) {
+                candidateId = "candidate";
+            }
+
+            // Attach registered enrollment photograph bytes if available on disk for IDENTITY_VERIFICATION
+            if (aiWorkload == WorkloadType.IDENTITY_VERIFICATION
+                    && (cleanReferenceBase64 == null || cleanReferenceBase64.isBlank())) {
+                cleanReferenceBase64 = loadEnrolledPhotoBase64(candidateId);
+            }
+
             Map<String, Object> visionPayload = new HashMap<>();
             visionPayload.put("imageBase64", cleanEvidenceBase64);
             visionPayload.put("candidateId", candidateId);
@@ -210,43 +208,185 @@ public class ProctoringService {
             log.debug("Skipping remote Python vision call for event {} without attached image payload", eventId);
         }
 
-        // 3. Save proctoring event
-        ProctoringEvent event = new ProctoringEvent(
-                eventId,
-                request.getSessionId(),
-                request.getEventType(),
-                request.getSeverity() != null ? request.getSeverity() : EventSeverity.INFO,
-                request.getDescription() != null ? request.getDescription() : request.getEventType().name(),
-                evidenceId
-        );
-        event = eventRepository.save(event);
+        // 2. Derive authoritative outcome from VisionAnalysisResponse rather than trusting caller label
+        ProctoringEventType resolvedType = request.getEventType();
+        EventSeverity resolvedSeverity = request.getSeverity() != null ? request.getSeverity() : EventSeverity.INFO;
+        String resolvedDesc = request.getDescription() != null ? request.getDescription() : request.getEventType().name();
 
-        ProctoringEventResponse response = mapToResponse(event);
+        if (aiResult != null && aiResult.getExecutionOutput() instanceof VisionAnalysisResponse vr) {
+            int faceCount = vr.getFacesDetected() != null ? vr.getFacesDetected() : vr.getFaceCount();
+            if (aiWorkload == WorkloadType.IDENTITY_VERIFICATION) {
+                if (vr.isVerified()) {
+                    resolvedType = ProctoringEventType.IDENTITY_VERIFIED;
+                    resolvedSeverity = EventSeverity.INFO;
+                    resolvedDesc = String.format(Locale.ROOT, "Local identity verified (similarity=%.3f, method=%s)",
+                            vr.getConfidence(), vr.getMethod() != null ? vr.getMethod() : "sface");
+                } else {
+                    resolvedType = ProctoringEventType.IDENTITY_FAILED;
+                    resolvedSeverity = EventSeverity.CRITICAL;
+                    resolvedDesc = "Identity verification failed: " + (vr.getReason() != null ? vr.getReason() : vr.getStatus());
+                }
+            } else if (aiWorkload == WorkloadType.OBJECT_DETECTION) {
+                List<String> objs = vr.getDetectedObjects() != null ? vr.getDetectedObjects() : List.of();
+                List<String> prohibited = objs.stream()
+                        .filter(o -> o != null && !"person".equalsIgnoreCase(o))
+                        .toList();
+                if (!prohibited.isEmpty()) {
+                    resolvedType = ProctoringEventType.UNAUTHORIZED_OBJECT;
+                    resolvedSeverity = EventSeverity.CRITICAL;
+                    resolvedDesc = "Unauthorized object detected: " + String.join(", ", prohibited);
+                } else if (faceCount > 1 || Boolean.TRUE.equals(vr.getMultipleFaces())) {
+                    resolvedType = ProctoringEventType.MULTIPLE_FACE;
+                    resolvedSeverity = EventSeverity.WARNING;
+                    resolvedDesc = "Multiple persons detected (" + faceCount + ")";
+                } else {
+                    resolvedType = ProctoringEventType.NORMAL;
+                    resolvedSeverity = EventSeverity.INFO;
+                    resolvedDesc = "Object scan clear (detected=" + objs + ")";
+                }
+            } else if (aiWorkload == WorkloadType.MULTIPLE_FACE_DETECTION
+                    || aiWorkload == WorkloadType.FACE_DETECTION
+                    || aiWorkload == WorkloadType.STUDENT_ABSENCE_DETECTION) {
+                if (faceCount == 0) {
+                    resolvedType = ProctoringEventType.FACE_ABSENT;
+                    resolvedSeverity = EventSeverity.WARNING;
+                    resolvedDesc = "No face detected in webcam frame";
+                } else if (faceCount > 1 || Boolean.TRUE.equals(vr.getMultipleFaces())) {
+                    resolvedType = ProctoringEventType.MULTIPLE_FACE;
+                    resolvedSeverity = faceCount > 2 ? EventSeverity.CRITICAL : EventSeverity.WARNING;
+                    resolvedDesc = "Multiple faces detected (" + faceCount + ")";
+                } else {
+                    resolvedType = ProctoringEventType.NORMAL;
+                    resolvedSeverity = EventSeverity.INFO;
+                    resolvedDesc = String.format(Locale.ROOT, "Single face detected (confidence=%.2f)", vr.getConfidence());
+                }
+            }
+        }
+
+        boolean persistNormal = request.getPersistNormal() == null || request.getPersistNormal();
+        boolean recordIncident = request.getRecordIncident() == null || request.getRecordIncident();
+        boolean shouldPersist = recordIncident && (persistNormal || resolvedType != ProctoringEventType.NORMAL);
+
+        ProctoringEventResponse response;
+        if (shouldPersist) {
+            if (evidenceBytes != null) {
+                evidenceId = persistEvidenceBytes(request.getSessionId(), eventId, evidenceMime, evidenceBytes);
+            }
+            ProctoringEvent event = new ProctoringEvent(
+                    eventId,
+                    request.getSessionId(),
+                    resolvedType,
+                    resolvedSeverity,
+                    resolvedDesc,
+                    evidenceId
+            );
+            event = eventRepository.save(event);
+            response = mapToResponse(event);
+        } else {
+            response = new ProctoringEventResponse(
+                    null,
+                    request.getSessionId(),
+                    resolvedType,
+                    resolvedSeverity,
+                    resolvedDesc,
+                    Instant.now(),
+                    null,
+                    null
+            );
+        }
+
         if (aiResult != null) {
             response.setVisionAnalysis(aiResult.getExecutionOutput());
             if (aiResult.getRoutingDecision() != null && aiResult.getRoutingDecision().getSelectedPath() != null) {
                 response.setRoutingPath(aiResult.getRoutingDecision().getSelectedPath().name());
             }
         }
-        eventPublisher.publishProctoringEvent(request.getSessionId(), eventId, response);
+        if (shouldPersist) {
+            eventPublisher.publishProctoringEvent(request.getSessionId(), eventId, response);
+        }
 
         return response;
     }
 
+    private String loadEnrolledPhotoBase64(String studentId) {
+        return studentRepository.findByStudentId(studentId)
+                .map(Student::getEnrollmentPhotoPath)
+                .filter(path -> path != null && !path.isBlank())
+                .map(path -> {
+                    try {
+                        Path p = Paths.get(path);
+                        if (Files.isRegularFile(p)) {
+                            return Base64.getEncoder().encodeToString(Files.readAllBytes(p));
+                        }
+                    } catch (IOException ex) {
+                        log.warn("Could not read enrollment photo at {} for student {}: {}", path, studentId, ex.getMessage());
+                    }
+                    return null;
+                })
+                .orElse(null);
+    }
+
+    private String persistEvidenceBytes(String sessionId, String eventId, String normalizedMime, byte[] data) {
+        String evidenceId = "EVD-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        String safeExtension = MIME_TO_EXTENSION.getOrDefault(normalizedMime, ".jpg");
+        String safeFileName = evidenceId + safeExtension;
+
+        Path baseDir = Paths.get(evidenceStoragePath).toAbsolutePath().normalize();
+        Path sessionDir = baseDir.resolve(sessionId).normalize();
+        if (!sessionDir.startsWith(baseDir)) {
+            throw new IllegalArgumentException("Invalid session storage path");
+        }
+
+        try {
+            Files.createDirectories(sessionDir);
+            Path filePath = sessionDir.resolve(safeFileName).normalize();
+            if (!filePath.startsWith(sessionDir)) {
+                throw new IllegalArgumentException("Invalid evidence file path");
+            }
+            Files.write(filePath, data);
+
+            Evidence evidence = new Evidence(
+                    evidenceId,
+                    sessionId,
+                    eventId,
+                    safeFileName,
+                    filePath.toString(),
+                    normalizedMime,
+                    Instant.now()
+            );
+            evidenceRepository.save(evidence);
+            log.info("Saved evidence {} ({} bytes) for event {}", evidenceId, data.length, eventId);
+            return evidenceId;
+        } catch (IllegalArgumentException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("Failed to store evidence file for event {}: {}", eventId, ex.getMessage());
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to persist evidence media");
+        }
+    }
+
     @Transactional(readOnly = true)
     public List<ProctoringEventResponse> getEventsForSession(String sessionId) {
-        if (!sessionRepository.existsBySessionId(sessionId)) {
-            throw new ResourceNotFoundException("Session not found: " + sessionId);
-        }
+        VivaSession session = sessionRepository.findBySessionId(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Session not found: " + sessionId));
+        SecurityUtils.assertStudentOwnsResource(session.getStudentId());
         return eventRepository.findBySessionIdOrderByTimestampAsc(sessionId).stream()
                 .map(this::mapToResponse)
                 .toList();
     }
 
     @Transactional(readOnly = true)
-    public Resource getEvidenceFile(String evidenceId) {
+    public Evidence getEvidenceMetadata(String evidenceId) {
         Evidence evidence = evidenceRepository.findByEvidenceId(evidenceId)
                 .orElseThrow(() -> new ResourceNotFoundException("Evidence not found: " + evidenceId));
+        sessionRepository.findBySessionId(evidence.getSessionId())
+                .ifPresent(s -> SecurityUtils.assertStudentOwnsResource(s.getStudentId()));
+        return evidence;
+    }
+
+    @Transactional(readOnly = true)
+    public Resource getEvidenceFile(String evidenceId) {
+        Evidence evidence = getEvidenceMetadata(evidenceId);
 
         File file = new File(evidence.getFilePath());
         if (!file.exists()) {

@@ -12,15 +12,17 @@ interface CommandItem {
 }
 
 const NAV_COMMANDS: CommandItem[] = [
-  { label: 'Overview Command Center', hint: 'System KPIs, live events, and telemetry', to: '/', group: 'Navigation' },
-  { label: 'Viva Sessions', hint: 'Create, inspect, and start examination sessions', to: '/sessions', group: 'Navigation' },
-  { label: 'Live Monitoring', hint: 'Real-time STOMP event stream & active sessions', to: '/monitoring', group: 'Navigation' },
-  { label: 'Proctoring Console', hint: 'Upload/analyze snapshots & inspect evidence', to: '/proctoring', group: 'Navigation' },
-  { label: 'AI Evaluation', hint: 'Semantic grading, STT transcripts, follow-ups', to: '/evaluation', group: 'Navigation' },
-  { label: 'Routing Intelligence', hint: 'Go Router flow, 5 paths, simulation & benchmark', to: '/routing', group: 'Navigation' },
-  { label: 'System Analytics', hint: 'Latency distributions, cache hit ratio & trends', to: '/analytics', group: 'Navigation' },
-  { label: 'Consolidated Reports', hint: 'Academic & AI routing session reports + print', to: '/reports', group: 'Navigation' },
-  { label: 'Infrastructure Settings', hint: 'Endpoints, health checks & backend gaps', to: '/settings', group: 'Navigation' },
+  { label: 'Overview Command Center', hint: 'System KPIs, live events, and telemetry', to: '/management/dashboard', group: 'Navigation' },
+  { label: 'Students', hint: 'Register, bulk import CSV, and upload enrollment photos', to: '/management/students', group: 'Navigation' },
+  { label: 'Question Bank', hint: 'Manual questions, PDF uploads & AI generation', to: '/management/question-bank', group: 'Navigation' },
+  { label: 'Viva Sessions', hint: 'Create, inspect, and manage examination sessions', to: '/management/sessions', group: 'Navigation' },
+  { label: 'Live Monitoring', hint: 'Real-time STOMP event stream & active sessions', to: '/management/monitoring', group: 'Navigation' },
+  { label: 'Proctoring Console', hint: 'Upload/analyze snapshots & inspect evidence', to: '/management/proctoring', group: 'Navigation' },
+  { label: 'AI Evaluation', hint: 'Semantic grading, STT transcripts, follow-ups', to: '/management/evaluation', group: 'Navigation' },
+  { label: 'Routing Intelligence', hint: 'Go Router flow, privacy policy, simulation & benchmark', to: '/management/routing', group: 'Navigation' },
+  { label: 'System Analytics', hint: 'Latency distributions, cache hit ratio & trends', to: '/management/analytics', group: 'Navigation' },
+  { label: 'Consolidated Reports', hint: 'Academic & AI routing session reports + print', to: '/management/reports', group: 'Navigation' },
+  { label: 'Infrastructure Settings', hint: 'Endpoints, health checks & configuration', to: '/management/settings', group: 'Navigation' },
 ];
 
 export const CommandPalette: React.FC<{
@@ -39,7 +41,7 @@ export const CommandPalette: React.FC<{
     const sessionCmds: CommandItem[] = sessions.map((s) => ({
       label: `${s.sessionId} — ${s.topic}`,
       hint: `${s.studentId} · ${s.status}`,
-      to: `/sessions/${s.sessionId}`,
+      to: `/management/sessions/${s.sessionId}`,
       group: 'Tracked Sessions',
     }));
     const all = [...NAV_COMMANDS, ...sessionCmds];
@@ -96,7 +98,7 @@ export const CommandPalette: React.FC<{
                   type="button"
                   onClick={() => {
                     attachSession(trimmedQuery);
-                    navigate(`/sessions/${encodeURIComponent(trimmedQuery)}`);
+                    navigate(`/management/sessions/${encodeURIComponent(trimmedQuery)}`);
                     onClose();
                   }}
                   className="w-full flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left bg-violet-500/12 border border-violet-500/25 hover:bg-violet-500/20 transition-colors"

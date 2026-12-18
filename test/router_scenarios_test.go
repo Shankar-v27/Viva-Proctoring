@@ -1,10 +1,15 @@
 package test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/Vibinchandar2299/Viva-Proctoring/internal/api"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/cache"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/config"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/feasibility"
@@ -26,7 +31,7 @@ func setupTestEngine(t *testing.T) (*router.Engine, *resources.ResourceMonitor, 
 	qm := quota.NewQuotaManager(50, 0.05)
 	nm := network.NewNetworkManager()
 	reg := paths.NewPathRegistry(cfg)
-	resMon := resources.NewResourceMonitor(cfg)
+	resMon := resources.NewResourceMonitorWithNetwork(cfg, nm)
 	feas := feasibility.NewFilter(cfg, reg, lru, nm, qm)
 	sc := scoring.NewScorer(cfg)
 	coord := paths.NewExecutionCoordinator(cfg, lru, qm, nm)
@@ -390,5 +395,169 @@ func TestBaselineComparison(t *testing.T) {
 	}
 	if !comp.AdaptationObserved {
 		t.Errorf("Expected adaptation to be recorded")
+	}
+}
+
+func TestHardPrivacyPolicy_ProhibitsCloudForAllStudentAndProctoringWorkloads(t *testing.T) {
+	engine, resMon, _, _, _ := setupTestEngine(t)
+
+	// Even when host is under severe RAM pressure and network+quota are healthy,
+	// student/proctoring workloads MUST NEVER route to CLOUD_API or SIMULATED_CLOUD.
+	resMon.SetSimulationOverride(&resources.ResourceState{
+		CPUUsage:       88.0,
+		RAMUsage:       92.0,
+		RAMTotalMb:     8192,
+		RAMAvailableMb: 256,
+		NetworkStatus:  config.NetworkGood,
+		LatencyMs:      10.0,
+	})
+
+	prohibited := []config.WorkloadType{
+		config.WorkloadIdentityVerification,
+		config.WorkloadFaceDetection,
+		config.WorkloadMultipleFaceDetection,
+		config.WorkloadStudentAbsenceDetection,
+		config.WorkloadObjectDetection,
+		config.WorkloadSpeechToText,
+		config.WorkloadAnswerEvaluation,
+		config.WorkloadCommunicationAnalysis,
+		config.WorkloadFollowUpGeneration,
+	}
+
+	for _, wl := range prohibited {
+		resp, err := engine.Route(context.Background(), &router.RouteRequest{
+			WorkloadType: wl,
+			Complexity:   config.ComplexityHigh,
+			Priority:     config.PriorityHigh,
+			Payload: map[string]interface{}{
+				"requestedPath":   "CLOUD_API",
+				"cloudConfigured": true,
+			},
+		})
+		if err != nil {
+			t.Fatalf("Workload %s errored: %v", wl, err)
+		}
+		if resp.SelectedPath == config.PathCloudAPI || resp.SelectedPath == config.PathSimulatedCloud {
+			t.Fatalf("Privacy policy breach: workload %s routed to %s", wl, resp.SelectedPath)
+		}
+		if !resp.PrivacyRestricted {
+			t.Errorf("Expected PrivacyRestricted=true for %s", wl)
+		}
+		if _, blocked := resp.InfeasiblePaths[config.PathCloudAPI]; !blocked {
+			t.Errorf("Expected CLOUD_API in InfeasiblePaths for %s", wl)
+		}
+	}
+}
+
+func TestQuestionGenerationRouting_CloudLocalQuotaAndOffline(t *testing.T) {
+	engine, _, netMgr, quotaMgr, _ := setupTestEngine(t)
+
+	// 1. CLOUD_API allowed when configured, online, and quota > 0
+	respCloud, err := engine.Route(context.Background(), &router.RouteRequest{
+		WorkloadType: config.WorkloadQuestionGeneration,
+		Payload: map[string]interface{}{
+			"requestedPath":   "CLOUD_API",
+			"cloudConfigured": true,
+			"topic":           "Operating Systems",
+		},
+	})
+	if err != nil {
+		t.Fatalf("Cloud QGen failed: %v", err)
+	}
+	if respCloud.SelectedPath != config.PathCloudAPI || respCloud.ReasonCode != "CLOUD_ALLOWED_QGEN" {
+		t.Errorf("Expected CLOUD_API (CLOUD_ALLOWED_QGEN), got %s (%s)", respCloud.SelectedPath, respCloud.ReasonCode)
+	}
+
+	// 2. LOCAL_MODEL explicitly requested -> selects LOCAL_MODEL
+	respLocal, err := engine.Route(context.Background(), &router.RouteRequest{
+		WorkloadType: config.WorkloadQuestionGeneration,
+		Payload: map[string]interface{}{
+			"requestedPath":   "LOCAL_MODEL",
+			"cloudConfigured": true,
+			"topic":           "Operating Systems",
+		},
+	})
+	if err != nil || respLocal.SelectedPath != config.PathLocalModel {
+		t.Fatalf("Expected LOCAL_MODEL when requested, got %s (err=%v)", respLocal.SelectedPath, err)
+	}
+
+	// 3. Quota exhausted -> CLOUD_API rejected -> LOCAL_MODEL selected
+	quotaMgr.SetRemaining(0)
+	respQuota, err := engine.Route(context.Background(), &router.RouteRequest{
+		WorkloadType: config.WorkloadQuestionGeneration,
+		Payload: map[string]interface{}{
+			"requestedPath":   "CLOUD_API",
+			"cloudConfigured": true,
+			"topic":           "Computer Networks",
+		},
+	})
+	if err != nil || respQuota.SelectedPath != config.PathLocalModel || !respQuota.FallbackUsed {
+		t.Fatalf("Expected LOCAL_MODEL fallback on quota exhaustion, got %s (fallback=%v, err=%v)", respQuota.SelectedPath, respQuota.FallbackUsed, err)
+	}
+
+	// 4. Offline network -> CLOUD_API rejected -> LOCAL_MODEL selected
+	quotaMgr.Reset()
+	netMgr.SetStatus(config.NetworkOffline)
+	respOff, err := engine.Route(context.Background(), &router.RouteRequest{
+		WorkloadType: config.WorkloadQuestionGeneration,
+		Payload: map[string]interface{}{
+			"requestedPath":   "CLOUD_API",
+			"cloudConfigured": true,
+			"topic":           "Databases",
+		},
+	})
+	if err != nil || respOff.SelectedPath != config.PathLocalModel {
+		t.Fatalf("Expected LOCAL_MODEL fallback when offline, got %s (err=%v)", respOff.SelectedPath, err)
+	}
+}
+
+func TestV1CompatibilityEndpointsAndNetworkSync(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.MockExecution = true
+	lru := cache.NewLRUCache(100, 1*time.Hour)
+	qm := quota.NewQuotaManager(50, 0.05)
+	nm := network.NewNetworkManager()
+	reg := paths.NewPathRegistry(cfg)
+	resMon := resources.NewResourceMonitorWithNetwork(cfg, nm)
+	feas := feasibility.NewFilter(cfg, reg, lru, nm, qm)
+	sc := scoring.NewScorer(cfg)
+	coord := paths.NewExecutionCoordinator(cfg, lru, qm, nm)
+	tracker := metrics.NewTracker(100)
+	engine := router.NewEngine(cfg, resMon, feas, sc, reg, coord, lru, nm, qm, tracker)
+
+	h := api.NewHandler(engine, cfg)
+	routerHandler := api.SetupRouter(h)
+
+	nm.SetStatus(config.NetworkDegraded)
+
+	reqRes := httptest.NewRequest(http.MethodGet, "/api/v1/resource-status", nil)
+	recRes := httptest.NewRecorder()
+	routerHandler.ServeHTTP(recRes, reqRes)
+	if recRes.Code != http.StatusOK {
+		t.Fatalf("Expected 200 from /api/v1/resource-status, got %d", recRes.Code)
+	}
+	var state resources.ResourceState
+	if err := json.Unmarshal(recRes.Body.Bytes(), &state); err != nil {
+		t.Fatalf("Failed to decode resource status: %v", err)
+	}
+	if state.NetworkStatus != config.NetworkDegraded {
+		t.Errorf("Expected synchronized DEGRADED network status, got %s", state.NetworkStatus)
+	}
+
+	body, _ := json.Marshal(map[string]interface{}{
+		"workloadType": "FOLLOW_UP_GENERATION",
+	})
+	reqRoute := httptest.NewRequest(http.MethodPost, "/api/v1/route", bytes.NewReader(body))
+	recRoute := httptest.NewRecorder()
+	routerHandler.ServeHTTP(recRoute, reqRoute)
+	if recRoute.Code != http.StatusOK {
+		t.Fatalf("Expected 200 from /api/v1/route, got %d", recRoute.Code)
+	}
+
+	reqHealth := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+	recHealth := httptest.NewRecorder()
+	routerHandler.ServeHTTP(recHealth, reqHealth)
+	if recHealth.Code != http.StatusOK {
+		t.Fatalf("Expected 200 from /api/v1/health, got %d", recHealth.Code)
 	}
 }

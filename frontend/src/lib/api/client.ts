@@ -11,9 +11,41 @@ export const PYTHON_INFO_URL = useProxy
   ? '/ai-proxy'
   : (import.meta.env.VITE_PYTHON_AI_BASE_URL || 'http://localhost:8001').replace(/\/$/, '');
 
+export const AUTH_TOKEN_STORAGE_KEY = 'airoute_viva_jwt_v1';
+export const AUTH_USER_STORAGE_KEY = 'airoute_viva_user_v1';
+
+export function getStoredAuthToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+}
+
+export function setStoredAuthToken(token: string | null): void {
+  if (typeof window === 'undefined') return;
+  if (token) {
+    window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+  } else {
+    window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+  }
+}
+
+export function clearAuthStorage(): void {
+  if (typeof window === 'undefined') return;
+  window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+  window.localStorage.removeItem(AUTH_USER_STORAGE_KEY);
+}
+
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
   timeout: 65000,
+});
+
+apiClient.interceptors.request.use((config) => {
+  const token = getStoredAuthToken();
+  if (token) {
+    config.headers = config.headers ?? {};
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
 });
 
 export class NormalizedApiError extends Error {
@@ -59,5 +91,15 @@ export function extractErrorMessage(err: unknown): NormalizedApiError {
 
 apiClient.interceptors.response.use(
   (response) => response,
-  (error) => Promise.reject(extractErrorMessage(error))
+  (error) => {
+    const normalized = extractErrorMessage(error);
+    if (normalized.status === 401 && typeof window !== 'undefined') {
+      const reqUrl = error?.config?.url || '';
+      if (!String(reqUrl).includes('/api/auth/')) {
+        clearAuthStorage();
+        window.dispatchEvent(new CustomEvent('airoute:unauthorized'));
+      }
+    }
+    return Promise.reject(normalized);
+  }
 );

@@ -4,6 +4,7 @@ import com.airouteviva.client.dto.GoRouteResponse;
 import com.airouteviva.entity.AIRequest;
 import com.airouteviva.entity.ResourceSnapshot;
 import com.airouteviva.entity.RoutingDecision;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 public class AIOrchestrationResult {
     private AIRequest aiRequest;
@@ -56,6 +57,11 @@ public class AIOrchestrationResult {
     }
 
     public GoRouteResponse getRawGoResponse() {
+        return rawGoResponse;
+    }
+
+    @JsonProperty("goRouteResponse")
+    public GoRouteResponse getGoRouteResponse() {
         return rawGoResponse;
     }
 

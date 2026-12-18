@@ -18,8 +18,10 @@ import com.airouteviva.repository.AIRequestRepository;
 import com.airouteviva.repository.ResourceSnapshotRepository;
 import com.airouteviva.repository.RoutingDecisionRepository;
 import com.airouteviva.websocket.VivaEventPublisher;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,6 +40,7 @@ public class AIOrchestrationService {
     private final RoutingDecisionRepository routingDecisionRepository;
     private final ResourceSnapshotRepository resourceSnapshotRepository;
     private final VivaEventPublisher eventPublisher;
+    private final ObjectMapper objectMapper;
 
     public AIOrchestrationService(
             GoRouterClient goRouterClient,
@@ -45,7 +48,8 @@ public class AIOrchestrationService {
             AIRequestRepository aiRequestRepository,
             RoutingDecisionRepository routingDecisionRepository,
             ResourceSnapshotRepository resourceSnapshotRepository,
-            VivaEventPublisher eventPublisher
+            VivaEventPublisher eventPublisher,
+            ObjectMapper objectMapper
     ) {
         this.goRouterClient = goRouterClient;
         this.executionDispatcher = executionDispatcher;
@@ -53,6 +57,7 @@ public class AIOrchestrationService {
         this.routingDecisionRepository = routingDecisionRepository;
         this.resourceSnapshotRepository = resourceSnapshotRepository;
         this.eventPublisher = eventPublisher;
+        this.objectMapper = objectMapper;
     }
 
     /**
@@ -80,17 +85,14 @@ public class AIOrchestrationService {
         aiRequest = aiRequestRepository.save(aiRequest);
         eventPublisher.publishAIRequestCreated(sessionId, requestId, aiRequest);
 
-        // 2. Query authoritative Go Router (measure routing latency separately from AI inference)
-        boolean cacheableWithGo = workloadType == WorkloadType.ANSWER_EVALUATION
-                || workloadType == WorkloadType.COMMUNICATION_ANALYSIS
-                || workloadType == WorkloadType.FOLLOW_UP_GENERATION;
+        // 2. Query authoritative Go Router (Spring Boot executes via ExecutionDispatcher, so Go does not cache mock stubs)
         GoRouteRequest goReq = new GoRouteRequest(
                 requestId,
                 workloadType.name(),
                 complexity != null ? complexity.name() : null,
                 priority != null ? priority.name() : null,
                 payload,
-                cacheableWithGo
+                false
         );
 
         GoRouteResponse goResp;
@@ -106,17 +108,40 @@ public class AIOrchestrationService {
             throw ex;
         }
 
-        // 3. Persist Go Routing Decision & Resource Snapshot
+        // 3. Enforce hard privacy policy + persist Go Routing Decision & Resource Snapshot
         ExecutionPath selectedPath = parseExecutionPath(goResp.getSelectedPath());
+        if (workloadType != WorkloadType.QUESTION_GENERATION
+                && (selectedPath == ExecutionPath.CLOUD_API || selectedPath == ExecutionPath.SIMULATED_CLOUD)) {
+            updateStatus(aiRequest, AIRequestStatus.FAILED);
+            throw new AccessDeniedException(
+                    "Hard privacy policy violation: external cloud execution prohibited for " + workloadType
+            );
+        }
+
         RoutingDecision routingDecision = new RoutingDecision(
                 requestId,
                 selectedPath,
-                goResp.getReasoning(),
-                goResp.getLatencyMs(),
+                goResp.getReasoning() != null ? goResp.getReasoning() : "Routed via Go Router",
+                goResp.getLatencyMs() != null ? goResp.getLatencyMs() : routingLatencyMs,
                 goResp.getEstimatedCost() != null ? goResp.getEstimatedCost() : 0.0,
                 goResp.getCacheHit(),
                 Instant.now()
         );
+        routingDecision.setReasonCode(goResp.getReasonCode());
+        routingDecision.setPrivacyRestricted(Boolean.TRUE.equals(goResp.getPrivacyRestricted())
+                || workloadType != WorkloadType.QUESTION_GENERATION);
+        routingDecision.setFallbackUsed(Boolean.TRUE.equals(goResp.getFallbackUsed())
+                || selectedPath == ExecutionPath.OFFLINE_FALLBACK);
+        routingDecision.setProviderOrModel(goResp.getProviderOrModel());
+        routingDecision.setRoutingLatencyMs(goResp.getRoutingLatencyMs() != null ? goResp.getRoutingLatencyMs() : routingLatencyMs);
+        if (goResp.getInfeasiblePaths() != null && !goResp.getInfeasiblePaths().isEmpty()) {
+            try {
+                String json = objectMapper.writeValueAsString(goResp.getInfeasiblePaths());
+                routingDecision.setRejectedAlternativesJson(json.length() <= 4096 ? json : json.substring(0, 4096));
+            } catch (Exception ignored) {
+                // ignore serialization failure on audit detail
+            }
+        }
         routingDecisionRepository.save(routingDecision);
 
         ResourceSnapshot resourceSnapshot = null;
@@ -145,6 +170,20 @@ public class AIOrchestrationService {
         }
         if (selectedPath == ExecutionPath.OFFLINE_FALLBACK) {
             eventPublisher.publishFallbackActivated(sessionId, requestId, goResp.getReasoning());
+        }
+
+        // Enforce strict requested path when caller explicitly demanded CLOUD_API (never silently fake or switch)
+        if (payload instanceof Map<?, ?> reqMap && "CLOUD_API".equals(reqMap.get("strictRequestedPath"))) {
+            if (selectedPath != ExecutionPath.CLOUD_API) {
+                String cloudReason = goResp.getInfeasiblePaths() != null
+                        ? goResp.getInfeasiblePaths().getOrDefault("CLOUD_API", goResp.getReasoning())
+                        : goResp.getReasoning();
+                updateStatus(aiRequest, AIRequestStatus.FAILED);
+                throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                        "CLOUD_API unavailable: " + cloudReason
+                );
+            }
         }
 
         // 5. Execute through adapter selected by Go (measure AI inference latency separately)

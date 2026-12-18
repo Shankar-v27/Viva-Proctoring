@@ -91,8 +91,8 @@ func (e *Engine) Route(ctx context.Context, req *RouteRequest) (*RouteResponse, 
 	// 3. Resource Monitor: Sample live runtime resource state
 	resState := e.resMonitor.GetCurrentState()
 
-	// 4. Feasibility Filter: Prune invalid paths
-	eval := e.feasFilter.Evaluate(req.WorkloadType, req.Payload, resState)
+	// 4. Feasibility Filter: Prune invalid paths (enforcing privacy policy before scoring)
+	eval := e.feasFilter.Evaluate(req.WorkloadType, req.Complexity, req.Priority, req.Payload, resState)
 
 	// Guard: If all paths infeasible, force OFFLINE_FALLBACK to prevent system halt
 	if len(eval.FeasiblePaths) == 0 {
@@ -105,28 +105,36 @@ func (e *Engine) Route(ctx context.Context, req *RouteRequest) (*RouteResponse, 
 	// 5. Multi-Objective Scoring
 	scores := e.scorer.ScorePaths(req.WorkloadType, req.Complexity, req.Priority, eval.FeasiblePaths, resState)
 
-	// 6. Route Selector: Pick path with highest total score
+	// 6. Route Selector: Pick path with highest total score (deterministic tie-break)
 	selectedPath := e.selectWinningPath(eval, scores)
 
-	// 7. Reasoning Generator
+	var baseLatencyMs float64
+	var estCost float64
+	if prof, ok := e.registry.GetPath(selectedPath); ok {
+		baseLatencyMs = prof.BaseLatencyMs
+		estCost = prof.EstimatedCost
+	}
+
+	// 7. Reasoning Generator & Audit Metadata
 	reasoning := GenerateReasoning(
 		selectedPath,
 		req.WorkloadType,
 		req.Complexity,
 		req.Priority,
 		resState,
+		baseLatencyMs,
 		scores,
 		eval.InfeasiblePaths,
 		eval.CacheHit,
+		eval.PrivacyRestricted,
 	)
+	reasonCode := ResolveReasonCode(selectedPath, req.WorkloadType, eval.PrivacyRestricted, eval.InfeasiblePaths, eval.CacheHit)
+	providerOrModel := ResolveProviderOrModel(selectedPath, req.WorkloadType)
+	routingLatencyMs := math.Round((float64(time.Since(routeStart).Microseconds())/1000.0)*1000) / 1000
+	fallbackUsed := selectedPath == config.PathOfflineFallback ||
+		(req.WorkloadType == config.WorkloadQuestionGeneration && selectedPath == config.PathLocalModel && eval.InfeasiblePaths[config.PathCloudAPI] != "")
 
-	// Determine cost
-	var estCost float64
-	if prof, ok := e.registry.GetPath(selectedPath); ok {
-		estCost = prof.EstimatedCost
-	}
-
-	// 8. Execution Adapter: Coordinate actual execution
+	// 8. Execution Adapter: Coordinate actual execution when requested
 	var execResult *paths.ExecutionResult
 	var measuredLatency float64
 
@@ -147,13 +155,10 @@ func (e *Engine) Route(ctx context.Context, req *RouteRequest) (*RouteResponse, 
 		}
 		measuredLatency = execResult.ExecutionMs
 	} else {
-		// Use estimated latency from scoring and routing overhead
-		elapsedRoute := float64(time.Since(routeStart).Microseconds()) / 1000.0
-		if prof, ok := e.registry.GetPath(selectedPath); ok {
-			measuredLatency = math.Round((prof.BaseLatencyMs+elapsedRoute)*10) / 10
-		} else {
-			measuredLatency = elapsedRoute
+		if selectedPath == config.PathCloudAPI {
+			e.quotaMgr.ConsumeQuota()
 		}
+		measuredLatency = math.Round((baseLatencyMs+routingLatencyMs)*10) / 10
 	}
 
 	// Determine if this was an adaptation event (e.g. high pressure forced a shift away from higher capability)
@@ -166,21 +171,26 @@ func (e *Engine) Route(ctx context.Context, req *RouteRequest) (*RouteResponse, 
 	// 9. Telemetry & Metrics recording
 	timestamp := time.Now().UTC().Format(time.RFC3339)
 	record := metrics.RoutingDecisionRecord{
-		RequestID:       req.RequestID,
-		WorkloadType:    req.WorkloadType,
-		Complexity:      req.Complexity,
-		Priority:        req.Priority,
-		ResourceState:   resState,
-		FeasiblePaths:   metrics.FeasibleKeys(eval.FeasiblePaths),
-		InfeasiblePaths: eval.InfeasiblePaths,
-		Scores:          scores,
-		SelectedPath:    selectedPath,
-		Reasoning:       reasoning,
-		LatencyMs:       measuredLatency,
-		EstimatedCost:   estCost,
-		CacheHit:        eval.CacheHit || selectedPath == config.PathCache,
-		IsAdaptation:    isAdaptation,
-		Timestamp:       timestamp,
+		RequestID:         req.RequestID,
+		WorkloadType:      req.WorkloadType,
+		Complexity:        req.Complexity,
+		Priority:          req.Priority,
+		ResourceState:     resState,
+		FeasiblePaths:     metrics.FeasibleKeys(eval.FeasiblePaths),
+		InfeasiblePaths:   eval.InfeasiblePaths,
+		Scores:            scores,
+		SelectedPath:      selectedPath,
+		Reasoning:         reasoning,
+		ReasonCode:        reasonCode,
+		PrivacyRestricted: eval.PrivacyRestricted,
+		FallbackUsed:      fallbackUsed,
+		ProviderOrModel:   providerOrModel,
+		RoutingLatencyMs:  routingLatencyMs,
+		LatencyMs:         measuredLatency,
+		EstimatedCost:     estCost,
+		CacheHit:          eval.CacheHit || selectedPath == config.PathCache,
+		IsAdaptation:      isAdaptation,
+		Timestamp:         timestamp,
 	}
 	e.tracker.RecordDecision(record)
 
@@ -189,26 +199,33 @@ func (e *Engine) Route(ctx context.Context, req *RouteRequest) (*RouteResponse, 
 		"requestId", req.RequestID,
 		"workload", req.WorkloadType,
 		"selectedPath", selectedPath,
-		"latencyMs", measuredLatency,
+		"reasonCode", reasonCode,
+		"privacyRestricted", eval.PrivacyRestricted,
+		"routingLatencyMs", routingLatencyMs,
 		"ramUsagePct", resState.RAMUsage,
 		"cpuUsagePct", resState.CPUUsage,
 		"cacheHit", eval.CacheHit,
 	)
 
 	return &RouteResponse{
-		RequestID:       req.RequestID,
-		SelectedPath:    selectedPath,
-		Reasoning:       reasoning,
-		LatencyMs:       measuredLatency,
-		EstimatedCost:   estCost,
-		ResourceState:   resState,
-		Scores:          metrics.ScoreMap(scores),
-		ScoreDetails:    scores,
-		FeasiblePaths:   metrics.FeasibleKeys(eval.FeasiblePaths),
-		InfeasiblePaths: eval.InfeasiblePaths,
-		CacheHit:        eval.CacheHit || selectedPath == config.PathCache,
-		ExecutionResult: execResult,
-		Timestamp:       timestamp,
+		RequestID:         req.RequestID,
+		SelectedPath:      selectedPath,
+		Reasoning:         reasoning,
+		ReasonCode:        reasonCode,
+		PrivacyRestricted: eval.PrivacyRestricted,
+		FallbackUsed:      fallbackUsed,
+		ProviderOrModel:   providerOrModel,
+		RoutingLatencyMs:  routingLatencyMs,
+		LatencyMs:         measuredLatency,
+		EstimatedCost:     estCost,
+		ResourceState:     resState,
+		Scores:            metrics.ScoreMap(scores),
+		ScoreDetails:      scores,
+		FeasiblePaths:     metrics.FeasibleKeys(eval.FeasiblePaths),
+		InfeasiblePaths:   eval.InfeasiblePaths,
+		CacheHit:          eval.CacheHit || selectedPath == config.PathCache,
+		ExecutionResult:   execResult,
+		Timestamp:         timestamp,
 	}, nil
 }
 
@@ -221,10 +238,23 @@ func (e *Engine) selectWinningPath(
 		return config.PathCache
 	}
 
+	order := []config.ExecutionPathType{
+		config.PathCloudAPI,
+		config.PathHigherCapabilityLocal,
+		config.PathLocalModel,
+		config.PathLightweightLocal,
+		config.PathSimulatedCloud,
+		config.PathOfflineFallback,
+	}
+
 	var bestPath config.ExecutionPathType
 	highestScore := -1.0
 
-	for path, breakdown := range scores {
+	for _, path := range order {
+		breakdown, exists := scores[path]
+		if !exists {
+			continue
+		}
 		if breakdown.TotalScore > highestScore {
 			highestScore = breakdown.TotalScore
 			bestPath = path
@@ -232,7 +262,6 @@ func (e *Engine) selectWinningPath(
 	}
 
 	if bestPath == "" {
-		// Fallback
 		return config.PathLightweightLocal
 	}
 
@@ -283,7 +312,7 @@ func (e *Engine) CompareWithBaseline(ctx context.Context, req *RouteRequest, fix
 
 	// 2. Evaluate Baseline Fixed Execution Path under the same conditions
 	resState := e.resMonitor.GetCurrentState()
-	eval := e.feasFilter.Evaluate(req.WorkloadType, req.Payload, resState)
+	eval := e.feasFilter.Evaluate(req.WorkloadType, req.Complexity, req.Priority, req.Payload, resState)
 
 	baselineSuccess := true
 	baselineFailureReason := ""

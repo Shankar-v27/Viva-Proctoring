@@ -6,16 +6,22 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 public class GoMetricsResponse {
     private Long totalRequests;
     private Long localRequests;
+    private Long cloudQuestionGenRequests;
     private Long cacheHits;
     private Long fallbackRequests;
     private Long simulatedCloudRequests;
     private Long failedRequests;
+    private Long privacyBlockedCloudCount;
+    private Double averageRoutingLatencyMs;
     private Double averageLatency;
     private Double peakCPU;
     private Double peakRAM;
     private Long resourceAdaptationEvents;
     private Double averageEstimatedCost;
     private Double totalEstimatedCost;
+    private Integer quotaRemaining;
+    private Integer quotaLimit;
+    private Integer quotaUsed;
 
     public GoMetricsResponse() {
     }
@@ -34,6 +40,14 @@ public class GoMetricsResponse {
 
     public void setLocalRequests(Long localRequests) {
         this.localRequests = localRequests;
+    }
+
+    public Long getCloudQuestionGenRequests() {
+        return cloudQuestionGenRequests;
+    }
+
+    public void setCloudQuestionGenRequests(Long cloudQuestionGenRequests) {
+        this.cloudQuestionGenRequests = cloudQuestionGenRequests;
     }
 
     public Long getCacheHits() {
@@ -66,6 +80,22 @@ public class GoMetricsResponse {
 
     public void setFailedRequests(Long failedRequests) {
         this.failedRequests = failedRequests;
+    }
+
+    public Long getPrivacyBlockedCloudCount() {
+        return privacyBlockedCloudCount;
+    }
+
+    public void setPrivacyBlockedCloudCount(Long privacyBlockedCloudCount) {
+        this.privacyBlockedCloudCount = privacyBlockedCloudCount;
+    }
+
+    public Double getAverageRoutingLatencyMs() {
+        return averageRoutingLatencyMs;
+    }
+
+    public void setAverageRoutingLatencyMs(Double averageRoutingLatencyMs) {
+        this.averageRoutingLatencyMs = averageRoutingLatencyMs;
     }
 
     public Double getAverageLatency() {
@@ -114,5 +144,29 @@ public class GoMetricsResponse {
 
     public void setTotalEstimatedCost(Double totalEstimatedCost) {
         this.totalEstimatedCost = totalEstimatedCost;
+    }
+
+    public Integer getQuotaRemaining() {
+        return quotaRemaining;
+    }
+
+    public void setQuotaRemaining(Integer quotaRemaining) {
+        this.quotaRemaining = quotaRemaining;
+    }
+
+    public Integer getQuotaLimit() {
+        return quotaLimit;
+    }
+
+    public void setQuotaLimit(Integer quotaLimit) {
+        this.quotaLimit = quotaLimit;
+    }
+
+    public Integer getQuotaUsed() {
+        return quotaUsed;
+    }
+
+    public void setQuotaUsed(Integer quotaUsed) {
+        this.quotaUsed = quotaUsed;
     }
 }

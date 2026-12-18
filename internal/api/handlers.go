@@ -94,7 +94,28 @@ func (h *Handler) HandleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 
 	metricsData := h.engine.GetTracker().GetMetrics()
-	writeJSON(w, http.StatusOK, metricsData)
+	quotaSummary := h.engine.GetQuotaManager().Summary()
+	payload := map[string]interface{}{
+		"totalRequests":            metricsData.TotalRequests,
+		"localRequests":            metricsData.LocalRequests,
+		"cloudQuestionGenRequests": metricsData.CloudQuestionGenRequests,
+		"cacheHits":                metricsData.CacheHits,
+		"fallbackRequests":         metricsData.FallbackRequests,
+		"simulatedCloudRequests":   metricsData.SimulatedCloudRequests,
+		"failedRequests":           metricsData.FailedRequests,
+		"privacyBlockedCloudCount": metricsData.PrivacyBlockedCloudCount,
+		"averageRoutingLatencyMs":  metricsData.AverageRoutingLatencyMs,
+		"averageLatency":           metricsData.AverageLatency,
+		"peakCPU":                  metricsData.PeakCPU,
+		"peakRAM":                  metricsData.PeakRAM,
+		"resourceAdaptationEvents": metricsData.ResourceAdaptationEvents,
+		"averageEstimatedCost":     metricsData.AverageEstimatedCost,
+		"totalEstimatedCost":       metricsData.TotalEstimatedCost,
+		"quotaRemaining":           quotaSummary["quotaRemaining"],
+		"quotaLimit":               quotaSummary["quotaLimit"],
+		"quotaUsed":                quotaSummary["quotaUsed"],
+	}
+	writeJSON(w, http.StatusOK, payload)
 }
 
 // HandleHistory returns decision audit logs (GET /routing/history)

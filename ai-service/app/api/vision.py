@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, Request
+import cv2
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
-from starlette.datastructures import UploadFile
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import InvalidRequestError
@@ -43,7 +46,7 @@ async def analyze_vision(
     if "multipart/form-data" in content_type:
         form = await request.form()
         raw_file = form.get("file")
-        if not isinstance(raw_file, UploadFile):
+        if not isinstance(raw_file, StarletteUploadFile):
             raise InvalidRequestError("Missing required multipart image field 'file'")
 
         workload_type = str(form.get("workloadType") or "FACE_DETECTION").strip()
@@ -69,7 +72,7 @@ async def analyze_vision(
         )
 
         ref_file = form.get("reference_file")
-        if isinstance(ref_file, UploadFile):
+        if isinstance(ref_file, StarletteUploadFile):
             reference_image = await read_upload_image(
                 ref_file,
                 allowed_extensions=settings.allowed_image_extensions,
@@ -133,3 +136,43 @@ async def analyze_vision(
             error_code=getattr(exc, "error_code", "PROCESSING_ERROR"),
         )
         raise
+
+
+@router.post("/enroll")
+async def enroll_face(
+    candidateId: str = Form(...),
+    file: UploadFile = File(...),
+    settings: Settings = Depends(get_settings),
+    service: VisionService = Depends(get_vision_service),
+) -> dict:
+    clean_id = candidateId.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", clean_id):
+        raise InvalidRequestError("Invalid candidateId format")
+
+    image = await read_upload_image(
+        file,
+        allowed_extensions=settings.allowed_image_extensions,
+        max_mb=settings.max_image_size_mb,
+    )
+    faces, _rows, detector_name = service._detect_faces_internal(image)
+    if not faces:
+        raise InvalidRequestError("Enrollment rejected: no face detected in reference photograph")
+    if len(faces) > 1:
+        raise InvalidRequestError("Enrollment rejected: multiple faces detected in reference photograph")
+
+    enroll_dir = Path(settings.enrolled_faces_dir).resolve()
+    enroll_dir.mkdir(parents=True, exist_ok=True)
+    target = (enroll_dir / f"{clean_id}.jpg").resolve()
+    if target.parent != enroll_dir:
+        raise InvalidRequestError("Invalid candidateId path")
+    ok, encoded = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+    if not ok:
+        raise InvalidRequestError("Failed to encode enrollment image")
+    target.write_bytes(encoded.tobytes())
+    return {
+        "enrolled": True,
+        "candidateId": clean_id,
+        "faceCount": 1,
+        "confidence": faces[0]["confidence"],
+        "detector": detector_name,
+    }

@@ -32,6 +32,15 @@ public class VivaQuestion {
     @Column(name = "reference_answer", length = 4096)
     private String referenceAnswer;
 
+    @Column(name = "source_bank_question_id", length = 64)
+    private String sourceBankQuestionId;
+
+    @Column(name = "max_marks")
+    private Double maxMarks;
+
+    @Column(name = "evaluation_rubric", length = 2048)
+    private String evaluationRubric;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -113,6 +122,30 @@ public class VivaQuestion {
 
     public void setReferenceAnswer(String referenceAnswer) {
         this.referenceAnswer = referenceAnswer;
+    }
+
+    public String getSourceBankQuestionId() {
+        return sourceBankQuestionId;
+    }
+
+    public void setSourceBankQuestionId(String sourceBankQuestionId) {
+        this.sourceBankQuestionId = sourceBankQuestionId;
+    }
+
+    public Double getMaxMarks() {
+        return maxMarks;
+    }
+
+    public void setMaxMarks(Double maxMarks) {
+        this.maxMarks = maxMarks;
+    }
+
+    public String getEvaluationRubric() {
+        return evaluationRubric;
+    }
+
+    public void setEvaluationRubric(String evaluationRubric) {
+        this.evaluationRubric = evaluationRubric;
     }
 
     public Instant getCreatedAt() {

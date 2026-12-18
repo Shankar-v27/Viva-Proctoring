@@ -19,19 +19,24 @@ type RouteRequest struct {
 
 // RouteResponse models the response returned to Spring Boot or client
 type RouteResponse struct {
-	RequestID       string                             `json:"requestId"`
-	SelectedPath    config.ExecutionPathType           `json:"selectedPath"`
-	Reasoning       string                             `json:"reasoning"`
-	LatencyMs       float64                            `json:"latencyMs"`
-	EstimatedCost   float64                            `json:"estimatedCost"`
-	ResourceState   resources.ResourceState            `json:"resourceState"`
-	Scores          map[string]float64                 `json:"scores"`
-	ScoreDetails    map[config.ExecutionPathType]scoring.ScoreBreakdown `json:"scoreDetails,omitempty"`
-	FeasiblePaths   []config.ExecutionPathType         `json:"feasiblePaths"`
-	InfeasiblePaths map[config.ExecutionPathType]string `json:"infeasiblePaths,omitempty"`
-	CacheHit        bool                               `json:"cacheHit"`
-	ExecutionResult *paths.ExecutionResult             `json:"executionResult,omitempty"`
-	Timestamp       string                             `json:"timestamp"`
+	RequestID          string                                            `json:"requestId"`
+	SelectedPath       config.ExecutionPathType                          `json:"selectedPath"`
+	Reasoning          string                                            `json:"reasoning"`
+	ReasonCode         string                                            `json:"reasonCode"`
+	PrivacyRestricted  bool                                              `json:"privacyRestricted"`
+	FallbackUsed       bool                                              `json:"fallbackUsed"`
+	ProviderOrModel    string                                            `json:"providerOrModel,omitempty"`
+	RoutingLatencyMs   float64                                           `json:"routingLatencyMs"`
+	LatencyMs          float64                                           `json:"latencyMs"`
+	EstimatedCost      float64                                           `json:"estimatedCost"`
+	ResourceState      resources.ResourceState                           `json:"resourceState"`
+	Scores             map[string]float64                                `json:"scores"`
+	ScoreDetails       map[config.ExecutionPathType]scoring.ScoreBreakdown `json:"scoreDetails,omitempty"`
+	FeasiblePaths      []config.ExecutionPathType                        `json:"feasiblePaths"`
+	InfeasiblePaths    map[config.ExecutionPathType]string               `json:"infeasiblePaths,omitempty"`
+	CacheHit           bool                                              `json:"cacheHit"`
+	ExecutionResult    *paths.ExecutionResult                            `json:"executionResult,omitempty"`
+	Timestamp          string                                            `json:"timestamp"`
 }
 
 // BaselineComparisonResult holds side-by-side benchmark comparison

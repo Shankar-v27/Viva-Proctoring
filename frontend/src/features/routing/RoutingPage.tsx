@@ -8,6 +8,7 @@ import {
   Cpu,
   Filter,
   GitBranch,
+  Lock,
   Play,
   Sliders,
   Sparkles,
@@ -17,6 +18,8 @@ import {
   compareBenchmark,
   getCurrentResources,
   getLiveRoutingHistory,
+  getLiveRoutingMetrics,
+  getQuestionBankAIStatus,
   simulateGoCondition,
   submitAIWorkload,
 } from '@/lib/api/endpoints';
@@ -37,11 +40,12 @@ import type {
 } from '@/types/api';
 
 const ALL_PATHS: Array<{ id: ExecutionPath; title: string; desc: string }> = [
-  { id: 'HIGHER_CAPABILITY_LOCAL', title: 'Higher Capability Local', desc: '>= 2048 MB RAM · Full local fidelity' },
+  { id: 'CLOUD_API', title: 'Cloud API (QGen)', desc: 'Approved free-tier · Mgmt QGen ONLY' },
+  { id: 'LOCAL_MODEL', title: 'Local Ollama', desc: 'Private local LLM · QGen & Follow-ups' },
+  { id: 'HIGHER_CAPABILITY_LOCAL', title: 'Higher Cap Local', desc: '>= 2048 MB RAM · Full local fidelity' },
   { id: 'LIGHTWEIGHT_LOCAL', title: 'Lightweight Local', desc: '>= 512 MB RAM · CPU quantized path' },
-  { id: 'CACHE', title: 'Go LRU Cache', desc: '0 ms compute · Deterministic repeat match' },
-  { id: 'SIMULATED_CLOUD', title: 'Simulated Cloud', desc: 'Benchmark path · No external paid API' },
-  { id: 'OFFLINE_FALLBACK', title: 'Offline Fallback', desc: 'Extreme constraint survival guarantee' },
+  { id: 'CACHE', title: 'Go LRU Cache', desc: '0 ms compute · Exact key+version match' },
+  { id: 'OFFLINE_FALLBACK', title: 'Offline Fallback', desc: 'Deterministic constraint survival path' },
 ];
 
 export const RoutingPage: React.FC = () => {
@@ -74,12 +78,37 @@ export const RoutingPage: React.FC = () => {
     retry: false,
   });
 
+  const metricsQuery = useQuery({
+    queryKey: ['routing', 'live', 'metrics'],
+    queryFn: getLiveRoutingMetrics,
+    refetchInterval: 5000,
+    retry: false,
+  });
+
+  const aiStatusQuery = useQuery({
+    queryKey: ['question-bank', 'ai-status'],
+    queryFn: getQuestionBankAIStatus,
+    refetchInterval: 15000,
+    retry: false,
+  });
+
   const executeMut = useMutation({
     mutationFn: () => {
       const sid = sessionId || sessions[0]?.sessionId;
       if (!sid) throw new Error('Create or attach a Viva session first so requests persist cleanly');
       const payload: Record<string, unknown> =
-        workloadType === 'ANSWER_EVALUATION'
+        workloadType === 'QUESTION_GENERATION'
+          ? {
+              subject: 'Computer Science',
+              topic: questionText,
+              difficulty: 'MEDIUM',
+              count: 2,
+              questionFormat: 'CONCEPTUAL',
+              maxMarks: 10,
+              sourceText: studentAnswer,
+              requestedPath: 'CLOUD_API',
+            }
+          : workloadType === 'ANSWER_EVALUATION'
           ? { questionText, studentAnswer, referenceAnswer: studentAnswer }
           : workloadType === 'COMMUNICATION_ANALYSIS'
           ? { transcript: studentAnswer, speakingDurationMs: 4200 }
@@ -152,6 +181,59 @@ export const RoutingPage: React.FC = () => {
           <Sparkles className="w-3.5 h-3.5" />
           {benchmarkMut.isPending ? 'Benchmarking...' : 'Compare vs Fixed Baseline'}
         </button>
+      </div>
+
+      {/* PS1 Resource, Quota, and Hard Privacy Policy Summary */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+        <Panel className="p-3 space-y-1">
+          <span className="text-[11px] text-muted">Local vs Cloud Requests</span>
+          <p className="text-base font-semibold text-ink font-mono">
+            {metricsQuery.data?.localRequests ?? '—'} <span className="text-muted text-xs">/</span>{' '}
+            {metricsQuery.data?.cloudQuestionGenRequests ?? 0}
+          </p>
+          <span className="text-[10px] text-muted">Local / Mgmt QGen Cloud</span>
+        </Panel>
+        <Panel className="p-3 space-y-1">
+          <span className="text-[11px] text-muted">Cache Hits & Fallbacks</span>
+          <p className="text-base font-semibold text-emerald-300 font-mono">
+            {metricsQuery.data?.cacheHits ?? '—'} <span className="text-muted text-xs">/</span>{' '}
+            <span className="text-amber-300">{metricsQuery.data?.fallbackRequests ?? 0}</span>
+          </p>
+          <span className="text-[10px] text-muted">Hits / Offline Fallbacks</span>
+        </Panel>
+        <Panel className="p-3 space-y-1">
+          <span className="text-[11px] text-muted">Avg Route / Exec Latency</span>
+          <p className="text-base font-semibold text-cyan-300 font-mono">
+            {metricsQuery.data?.averageRoutingLatencyMs != null ? formatMs(metricsQuery.data.averageRoutingLatencyMs) : '—'}
+          </p>
+          <span className="text-[10px] text-muted">Total avg {formatMs(metricsQuery.data?.averageLatency)}</span>
+        </Panel>
+        <Panel className="p-3 space-y-1">
+          <span className="text-[11px] text-muted">Cloud Quota & Cost</span>
+          <p className="text-base font-semibold text-ink font-mono">
+            {metricsQuery.data?.quotaUsed ?? 0}/{metricsQuery.data?.quotaLimit ?? '∞'}
+          </p>
+          <span className="text-[10px] text-muted">
+            Est cost ${Number(metricsQuery.data?.totalEstimatedCost ?? 0).toFixed(4)}
+          </span>
+        </Panel>
+        <Panel className="p-3 space-y-1">
+          <span className="text-[11px] text-muted">Privacy Policy Blocks</span>
+          <p className="text-base font-semibold text-violet-300 font-mono flex items-center gap-1">
+            <Lock className="w-3.5 h-3.5" />
+            {metricsQuery.data?.privacyBlockedCloudCount ?? 0}
+          </p>
+          <span className="text-[10px] text-muted">Cloud prohibited for student tasks</span>
+        </Panel>
+        <Panel className="p-3 space-y-1">
+          <span className="text-[11px] text-muted">Ollama & Cloud Status</span>
+          <p className="text-xs font-semibold text-ink truncate">
+            {aiStatusQuery.data?.ollama.available ? `Ollama: ${aiStatusQuery.data.ollama.selectedModel || 'ready'}` : 'Ollama offline'}
+          </p>
+          <span className="text-[10px] text-muted truncate block">
+            {aiStatusQuery.data?.cloud.configured ? `Cloud: ${aiStatusQuery.data.cloud.provider}` : 'Cloud QGen unavailable'}
+          </span>
+        </Panel>
       </div>
 
       {/* Visual Animated Pipeline */}
@@ -252,8 +334,8 @@ export const RoutingPage: React.FC = () => {
           })}
         </div>
 
-        {/* All 5 Execution Paths Highlight Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-2">
+        {/* All 6 Execution Paths Highlight Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 pt-2">
           {ALL_PATHS.map((p) => {
             const selected = activeRoute?.selectedPath === p.id;
             const infeasibleReason = activeRoute?.infeasiblePaths?.[p.id];
@@ -294,9 +376,19 @@ export const RoutingPage: React.FC = () => {
         </div>
 
         {activeRoute?.reasoning && (
-          <div className="rounded-lg border border-border bg-elevated/50 px-3.5 py-2.5 text-xs">
-            <span className="font-semibold text-ink">Go Router Reasoning:</span>{' '}
-            <span className="text-muted">{activeRoute.reasoning}</span>
+          <div className="rounded-lg border border-border bg-elevated/50 px-3.5 py-2.5 text-xs space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-ink">Go Router Reasoning:</span>
+              {activeRoute.reasonCode && <Badge variant="cyan">{activeRoute.reasonCode}</Badge>}
+              {activeRoute.privacyRestricted && (
+                <Badge variant="violet">
+                  <Lock className="w-3 h-3" />
+                  PRIVACY ENFORCED
+                </Badge>
+              )}
+              {activeRoute.fallbackUsed && <Badge variant="amber">FALLBACK USED</Badge>}
+            </div>
+            <p className="text-muted">{activeRoute.reasoning}</p>
           </div>
         )}
       </Panel>
@@ -329,9 +421,10 @@ export const RoutingPage: React.FC = () => {
                 onChange={(e) => setWorkloadType(e.target.value as WorkloadType)}
                 className="col-span-3 sm:col-span-1 rounded-lg border border-border bg-elevated px-2.5 py-2 text-ink"
               >
-                <option value="ANSWER_EVALUATION">ANSWER_EVALUATION</option>
-                <option value="COMMUNICATION_ANALYSIS">COMMUNICATION_ANALYSIS</option>
-                <option value="FOLLOW_UP_GENERATION">FOLLOW_UP_GENERATION</option>
+                <option value="ANSWER_EVALUATION">ANSWER_EVALUATION (Local Only)</option>
+                <option value="COMMUNICATION_ANALYSIS">COMMUNICATION_ANALYSIS (Local Only)</option>
+                <option value="FOLLOW_UP_GENERATION">FOLLOW_UP_GENERATION (Local Ollama Only)</option>
+                <option value="QUESTION_GENERATION">QUESTION_GENERATION (Mgmt Cloud/Local)</option>
               </select>
               <select
                 value={complexity}
@@ -446,11 +539,19 @@ export const RoutingPage: React.FC = () => {
               {(historyQuery.data?.history ?? []).slice(0, 15).map((item) => (
                 <div key={item.requestId} className="py-2 flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-mono text-[11px] text-ink">{item.requestId}</span>
                       {item.cacheHit && <Badge variant="emerald">CACHE HIT</Badge>}
+                      {item.privacyRestricted && <Badge variant="violet">PRIVACY LOCAL-ONLY</Badge>}
+                      {item.fallbackUsed && <Badge variant="amber">FALLBACK</Badge>}
+                      {item.providerOrModel && <span className="text-[10px] font-mono text-cyan-300">{item.providerOrModel}</span>}
                     </div>
                     <p className="text-[11px] text-muted truncate">{item.reasoning}</p>
+                    {item.infeasiblePaths && Object.keys(item.infeasiblePaths).length > 0 && (
+                      <p className="text-[10px] text-rose-300/80 truncate">
+                        Rejected: {Object.entries(item.infeasiblePaths).map(([k, v]) => `${k} (${v})`).join(' · ')}
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="font-mono text-[11px] text-muted">{formatMs(item.latencyMs)}</span>

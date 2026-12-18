@@ -32,6 +32,8 @@ async def evaluate_answer(
             question=payload.resolved_question(),
             student_answer=payload.studentAnswer,
             reference_answer=payload.referenceAnswer,
+            rubric=payload.rubric,
+            max_marks=float(payload.maxMarks or 10.0),
             complexity=payload.complexity,
             execution_path=payload.executionPath,
         )

@@ -1,6 +1,8 @@
 export type ExecutionPath =
   | 'LIGHTWEIGHT_LOCAL'
   | 'HIGHER_CAPABILITY_LOCAL'
+  | 'LOCAL_MODEL'
+  | 'CLOUD_API'
   | 'CACHE'
   | 'SIMULATED_CLOUD'
   | 'OFFLINE_FALLBACK';
@@ -9,11 +11,110 @@ export type WorkloadType =
   | 'IDENTITY_VERIFICATION'
   | 'FACE_DETECTION'
   | 'MULTIPLE_FACE_DETECTION'
+  | 'STUDENT_ABSENCE_DETECTION'
   | 'OBJECT_DETECTION'
   | 'SPEECH_TO_TEXT'
   | 'ANSWER_EVALUATION'
   | 'COMMUNICATION_ANALYSIS'
-  | 'FOLLOW_UP_GENERATION';
+  | 'FOLLOW_UP_GENERATION'
+  | 'QUESTION_GENERATION';
+
+export type QuestionDifficulty = 'EASY' | 'MEDIUM' | 'HARD';
+export type QuestionStatus = 'DRAFT' | 'APPROVED' | 'ARCHIVED';
+export type DocumentStatus = 'UPLOADED' | 'EXTRACTED' | 'OCR_EXTRACTED' | 'FAILED';
+
+export interface QuestionBankDocumentResponse {
+  docId: string;
+  originalFilename: string;
+  fileSizeBytes: number;
+  sha256: string;
+  subject?: string | null;
+  status: DocumentStatus;
+  extractionMethod?: string | null;
+  pageCount?: number | null;
+  scannedPdf: boolean;
+  extractedTextPreview?: string | null;
+  extractedText?: string | null;
+  charCount?: number;
+  errorMessage?: string | null;
+  uploadedBy?: string | null;
+  createdAt: string;
+}
+
+export interface QuestionBankItemResponse {
+  questionId: string;
+  subject: string;
+  topic: string;
+  difficulty: QuestionDifficulty;
+  questionFormat: string;
+  questionText: string;
+  expectedAnswer: string;
+  maxMarks: number;
+  evaluationRubric?: string | null;
+  status: QuestionStatus;
+  sourceType: string;
+  sourceDocumentId?: string | null;
+  generationPath?: string | null;
+  createdBy?: string | null;
+  approvedBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateQuestionBankItemRequest {
+  subject: string;
+  topic: string;
+  difficulty: QuestionDifficulty;
+  questionFormat: string;
+  questionText: string;
+  expectedAnswer: string;
+  maxMarks: number;
+  evaluationRubric?: string;
+  sourceDocumentId?: string;
+}
+
+export interface GenerateQuestionsRequest {
+  subject: string;
+  topic: string;
+  difficulty: QuestionDifficulty;
+  count: number;
+  questionFormat: string;
+  marksPerQuestion: number;
+  evaluationRubric?: string;
+  sourceType: 'TOPIC' | 'PDF_DOCUMENT' | 'EXISTING_BANK';
+  sourceDocumentId?: string;
+  sourceQuestionIds?: string[];
+  executionMode: 'CLOUD_API' | 'LOCAL_MODEL';
+}
+
+export interface QuestionGenerationResponse {
+  requestId: string;
+  selectedPath: string;
+  reasoning: string;
+  provider?: string | null;
+  model?: string | null;
+  routingLatencyMs?: number | null;
+  aiInferenceLatencyMs?: number | null;
+  estimatedCost?: number | null;
+  questions: QuestionBankItemResponse[];
+}
+
+export interface QuestionBankAIStatus {
+  cloud: {
+    configured: boolean;
+    provider: string;
+    model: string;
+    reason: string;
+  };
+  ollama: {
+    available: boolean;
+    reachable: boolean;
+    installedModels: string[];
+    selectedModel?: string | null;
+    error?: string | null;
+  };
+  goRouter: Record<string, unknown>;
+}
 
 export type Complexity = 'LOW' | 'MEDIUM' | 'HIGH';
 export type Priority = 'LOW' | 'MEDIUM' | 'HIGH';
@@ -50,15 +151,62 @@ export interface ApiErrorResponse {
   path?: string;
 }
 
+export type Role = 'ADMIN' | 'TEACHER' | 'STUDENT';
+
+export interface UserProfile {
+  userId: string;
+  username: string;
+  email?: string | null;
+  fullName: string;
+  role: Role;
+  studentId?: string | null;
+  active: boolean;
+  createdAt?: string;
+}
+
+export interface LoginRequest {
+  username: string;
+  password: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  tokenType: string;
+  expiresAt: string;
+  user: UserProfile;
+}
+
+export interface CreateUserRequest {
+  username: string;
+  email?: string;
+  fullName: string;
+  password: string;
+  role: 'ADMIN' | 'TEACHER';
+}
+
 export interface StudentResponse {
   studentId: string;
   name: string;
+  email?: string | null;
+  department?: string | null;
+  active?: boolean;
+  enrollmentPhotoUploaded?: boolean;
   createdAt: string;
 }
 
 export interface CreateStudentRequest {
   studentId: string;
   name: string;
+  email?: string;
+  department?: string;
+  password?: string;
+}
+
+export interface UpdateStudentRequest {
+  name?: string;
+  email?: string;
+  department?: string;
+  active?: boolean;
 }
 
 export interface CreateQuestionRequest {
@@ -74,6 +222,11 @@ export interface CreateSessionRequest {
   studentId: string;
   topic: string;
   questions?: CreateQuestionRequest[];
+  questionBankIds?: string[];
+  timeLimitMinutes?: number;
+  maxQuestions?: number;
+  maxFollowups?: number;
+  proctoringRequired?: boolean;
 }
 
 export interface VivaQuestionResponse {
@@ -94,6 +247,10 @@ export interface VivaSessionResponse {
   startedAt: string | null;
   endedAt: string | null;
   createdAt: string;
+  timeLimitMinutes?: number | null;
+  maxQuestions?: number | null;
+  maxFollowups?: number | null;
+  proctoringRequired?: boolean | null;
   questions: VivaQuestionResponse[];
 }
 
@@ -189,7 +346,7 @@ export interface ProctoringEventRequest {
 }
 
 export interface ProctoringEventResponse {
-  eventId: string;
+  eventId: string | null;
   sessionId: string;
   eventType: ProctoringEventType;
   severity: EventSeverity;
@@ -242,10 +399,13 @@ export interface GoScoreBreakdown {
 }
 
 export interface GoExecutionResult {
-  executed?: boolean;
+  requestId?: string;
+  selectedPath?: string;
+  executionMs?: number;
+  success?: boolean;
+  cached?: boolean;
   output?: Record<string, unknown>;
-  executionLatencyMs?: number;
-  status?: string;
+  errorMessage?: string;
   [key: string]: unknown;
 }
 
@@ -253,6 +413,11 @@ export interface GoRouteResponse {
   requestId: string;
   selectedPath: ExecutionPath;
   reasoning: string;
+  reasonCode?: string;
+  privacyRestricted?: boolean;
+  fallbackUsed?: boolean;
+  providerOrModel?: string;
+  routingLatencyMs?: number;
   latencyMs: number;
   estimatedCost: number;
   resourceState?: GoResourceState;
@@ -268,16 +433,22 @@ export interface GoRouteResponse {
 export interface GoMetricsResponse {
   totalRequests: number;
   localRequests: number;
+  cloudQuestionGenRequests?: number;
   cacheHits: number;
   fallbackRequests: number;
   simulatedCloudRequests: number;
   failedRequests: number;
+  privacyBlockedCloudCount?: number;
+  averageRoutingLatencyMs?: number;
   averageLatency: number;
   peakCPU: number;
   peakRAM: number;
   resourceAdaptationEvents: number;
   averageEstimatedCost: number;
   totalEstimatedCost: number;
+  quotaRemaining?: number;
+  quotaLimit?: number;
+  quotaUsed?: number;
 }
 
 export interface GoRoutingHistoryResponse {
@@ -313,6 +484,11 @@ export interface SessionRoutingRecordResponse {
   priority: Priority | string;
   selectedPath: ExecutionPath;
   reasoning: string;
+  reasonCode?: string;
+  privacyRestricted?: boolean;
+  fallbackUsed?: boolean;
+  providerOrModel?: string;
+  routingLatencyMs?: number;
   latencyMs: number;
   estimatedCost: number;
   cacheHit: boolean | null;

@@ -19,7 +19,7 @@ from app.core.exceptions import (
 )
 
 
-DATA_URI_RE = re.compile(r"^data:([^;]+);base64,(.*)$", re.DOTALL)
+DATA_URI_RE = re.compile(r"^data:([^;,]+)(?:;[^,]*)?;base64,(.*)$", re.DOTALL)
 
 MIME_TO_EXT = {
     "audio/wav": ".wav",
@@ -69,9 +69,9 @@ def decode_base64_audio(audio_b64: str, max_mb: int) -> Tuple[bytes, str]:
     match = DATA_URI_RE.match(raw_b64)
     if match:
         mime = match.group(1).lower()
-        if not mime.startswith("audio/"):
+        if not (mime.startswith("audio/") or mime in ("video/webm", "application/ogg")):
             raise UnsupportedMediaError(f"Unsupported audio data URI mime type: {mime}")
-        ext_hint = MIME_TO_EXT.get(mime, ".wav")
+        ext_hint = MIME_TO_EXT.get(mime, ".webm" if mime == "video/webm" else ".wav")
         raw_b64 = match.group(2).strip()
 
     try:

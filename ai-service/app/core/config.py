@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     # File upload limits
     max_image_size_mb: int = Field(default=10, validation_alias="MAX_IMAGE_SIZE_MB")
     max_audio_size_mb: int = Field(default=25, validation_alias="MAX_AUDIO_SIZE_MB")
+    max_pdf_size_mb: int = Field(default=25, validation_alias="MAX_PDF_SIZE_MB")
+    pdf_ocr_min_chars_per_page: int = Field(default=25, validation_alias="PDF_OCR_MIN_CHARS_PER_PAGE")
     allowed_image_extensions: List[str] = Field(
         default=[".jpg", ".jpeg", ".png", ".webp", ".bmp"]
     )
@@ -61,7 +63,7 @@ class Settings(BaseSettings):
         validation_alias="VISION_FACE_EMBEDDING_ONNX_PATH",
     )
     vision_object_onnx_path: str = Field(
-        default=str(BASE_DIR / "models" / "yolox_nano.onnx"),
+        default=str(BASE_DIR / "models" / "yolox_tiny.onnx"),
         validation_alias="VISION_OBJECT_ONNX_PATH",
     )
     vision_object_confidence_threshold: float = Field(
@@ -79,7 +81,7 @@ class Settings(BaseSettings):
         validation_alias="ENROLLED_FACES_DIR",
     )
     identity_similarity_threshold: float = Field(
-        default=0.65, validation_alias="IDENTITY_SIMILARITY_THRESHOLD"
+        default=0.685, validation_alias="IDENTITY_SIMILARITY_THRESHOLD"
     )
 
     # Speech-to-Text settings (faster-whisper)
@@ -147,6 +149,17 @@ class Settings(BaseSettings):
     )
     local_llm_temperature: float = Field(
         default=0.2, validation_alias="LOCAL_LLM_TEMPERATURE"
+    )
+
+    # Local Ollama settings (for question generation, follow-ups, and rubric evaluation)
+    ollama_base_url: str = Field(
+        default="http://localhost:11434", validation_alias="OLLAMA_BASE_URL"
+    )
+    ollama_model: str = Field(
+        default="qwen2.5:1.5b", validation_alias="OLLAMA_MODEL"
+    )
+    ollama_timeout_seconds: float = Field(
+        default=90.0, validation_alias="OLLAMA_TIMEOUT_SECONDS"
     )
 
     def resolve_device(self) -> str:

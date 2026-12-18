@@ -67,7 +67,7 @@ func (ec *ExecutionCoordinator) Execute(ctx context.Context, req *RouteExecution
 
 	switch path {
 	case config.PathCache:
-		cacheKey := cache.GenerateKey(string(req.WorkloadType), req.Payload)
+		cacheKey := cache.GenerateKeyWithContext(ec.cfg.ConfigVersion, string(req.WorkloadType), string(req.Complexity), string(req.Priority), req.Payload)
 		if entry, found := ec.cache.Get(cacheKey); found {
 			elapsed := float64(time.Since(startTime).Microseconds()) / 1000.0
 			return &ExecutionResult{
@@ -79,16 +79,23 @@ func (ec *ExecutionCoordinator) Execute(ctx context.Context, req *RouteExecution
 				Output:       entry.Result,
 			}, nil
 		}
-		// If cache was requested but missing, fall back to lightweight local
+		if !ec.cfg.MockExecution {
+			return nil, fmt.Errorf("cache miss for key %s", cacheKey)
+		}
 		return ec.executeMock(req, config.PathLightweightLocal, startTime)
 
 	case config.PathLightweightLocal:
-		if !ec.cfg.MockExecution && ec.cfg.PythonLightweightURL != "" {
-			res, err := ec.forwardToPython(ctx, ec.cfg.PythonLightweightURL, req, path, startTime)
-			if err == nil {
-				ec.saveToCache(req, res.Output, res.ExecutionMs)
-				return res, nil
+		if !ec.cfg.MockExecution {
+			baseUrl := ec.cfg.PythonAIServiceURL
+			if baseUrl == "" {
+				baseUrl = ec.cfg.PythonLightweightURL
 			}
+			res, err := ec.forwardToPython(ctx, baseUrl, req, path, startTime)
+			if err != nil {
+				return nil, err
+			}
+			ec.saveToCache(req, res.Output, res.ExecutionMs)
+			return res, nil
 		}
 		res, err := ec.executeMock(req, config.PathLightweightLocal, startTime)
 		if err == nil {
@@ -96,38 +103,39 @@ func (ec *ExecutionCoordinator) Execute(ctx context.Context, req *RouteExecution
 		}
 		return res, err
 
-	case config.PathHigherCapabilityLocal:
-		if !ec.cfg.MockExecution && ec.cfg.PythonHigherCapURL != "" {
-			res, err := ec.forwardToPython(ctx, ec.cfg.PythonHigherCapURL, req, path, startTime)
-			if err == nil {
-				ec.saveToCache(req, res.Output, res.ExecutionMs)
-				return res, nil
+	case config.PathHigherCapabilityLocal, config.PathLocalModel:
+		if !ec.cfg.MockExecution {
+			baseUrl := ec.cfg.PythonAIServiceURL
+			if baseUrl == "" {
+				baseUrl = ec.cfg.PythonHigherCapURL
 			}
+			res, err := ec.forwardToPython(ctx, baseUrl, req, path, startTime)
+			if err != nil {
+				return nil, err
+			}
+			ec.saveToCache(req, res.Output, res.ExecutionMs)
+			return res, nil
 		}
-		res, err := ec.executeMock(req, config.PathHigherCapabilityLocal, startTime)
+		res, err := ec.executeMock(req, path, startTime)
 		if err == nil {
 			ec.saveToCache(req, res.Output, res.ExecutionMs)
 		}
 		return res, err
 
-	case config.PathSimulatedCloud:
-		// Deduct quota
+	case config.PathCloudAPI, config.PathSimulatedCloud:
+		if req.WorkloadType != config.WorkloadQuestionGeneration {
+			return nil, fmt.Errorf("privacy policy violation: external cloud execution prohibited for %s", req.WorkloadType)
+		}
 		if !ec.quotaMgr.ConsumeQuota() {
 			return nil, fmt.Errorf("cloud quota exhausted during execution")
 		}
-		res, err := ec.executeMock(req, config.PathSimulatedCloud, startTime)
+		res, err := ec.executeMock(req, path, startTime)
 		if err == nil {
 			ec.saveToCache(req, res.Output, res.ExecutionMs)
 		}
 		return res, err
 
 	case config.PathOfflineFallback:
-		if !ec.cfg.MockExecution && ec.cfg.PythonOfflineURL != "" {
-			res, err := ec.forwardToPython(ctx, ec.cfg.PythonOfflineURL, req, path, startTime)
-			if err == nil {
-				return res, nil
-			}
-		}
 		return ec.executeMock(req, config.PathOfflineFallback, startTime)
 
 	default:
@@ -136,23 +144,49 @@ func (ec *ExecutionCoordinator) Execute(ctx context.Context, req *RouteExecution
 }
 
 func (ec *ExecutionCoordinator) saveToCache(req *RouteExecutionRequest, output interface{}, execMs float64) {
-	key := cache.GenerateKey(string(req.WorkloadType), req.Payload)
+	key := cache.GenerateKeyWithContext(ec.cfg.ConfigVersion, string(req.WorkloadType), string(req.Complexity), string(req.Priority), req.Payload)
 	ec.cache.Set(key, string(req.WorkloadType), output, execMs)
+}
+
+func resolvePythonEndpoint(baseUrl string, workload config.WorkloadType) string {
+	switch workload {
+	case config.WorkloadIdentityVerification, config.WorkloadFaceDetection,
+		config.WorkloadMultipleFaceDetection, config.WorkloadStudentAbsenceDetection,
+		config.WorkloadObjectDetection:
+		return baseUrl + "/vision/analyze"
+	case config.WorkloadSpeechToText:
+		return baseUrl + "/speech/transcribe"
+	case config.WorkloadAnswerEvaluation:
+		return baseUrl + "/answer/evaluate"
+	case config.WorkloadCommunicationAnalysis:
+		return baseUrl + "/communication/analyze"
+	case config.WorkloadFollowUpGeneration:
+		return baseUrl + "/followup/generate"
+	case config.WorkloadQuestionGeneration:
+		return baseUrl + "/questions/generate"
+	default:
+		return baseUrl + "/predict"
+	}
 }
 
 func (ec *ExecutionCoordinator) forwardToPython(
 	ctx context.Context,
-	url string,
+	baseUrl string,
 	req *RouteExecutionRequest,
 	path config.ExecutionPathType,
 	startTime time.Time,
 ) (*ExecutionResult, error) {
-	body, err := json.Marshal(req)
+	payload := req.Payload
+	if payload == nil {
+		payload = map[string]interface{}{}
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", url+"/predict", bytes.NewBuffer(body))
+	targetUrl := resolvePythonEndpoint(baseUrl, req.WorkloadType)
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", targetUrl, bytes.NewBuffer(body))
 	if err != nil {
 		return nil, err
 	}

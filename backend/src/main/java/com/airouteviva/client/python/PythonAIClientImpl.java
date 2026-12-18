@@ -6,9 +6,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
@@ -162,5 +165,71 @@ public class PythonAIClientImpl implements PythonAIClient {
                 "orderNumber", 2,
                 "questionType", "FOLLOW_UP"
         );
+    }
+
+    @Override
+    public Map<String, Object> extractPdf(String endpointUrl, byte[] pdfBytes, String filename) {
+        if (endpointUrl != null && !endpointUrl.isBlank()) {
+            try {
+                ByteArrayResource resource = new ByteArrayResource(pdfBytes) {
+                    @Override
+                    public String getFilename() {
+                        return filename != null && !filename.isBlank() ? filename : "document.pdf";
+                    }
+                };
+                MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
+                form.add("file", resource);
+                return restClient.post()
+                        .uri(endpointUrl + "/extract-pdf")
+                        .contentType(MediaType.MULTIPART_FORM_DATA)
+                        .body(form)
+                        .retrieve()
+                        .body(new ParameterizedTypeReference<Map<String, Object>>() {});
+            } catch (RestClientException ex) {
+                log.warn("Python PDF extraction service unreachable at {}: {}", endpointUrl, ex.getMessage());
+                if (!stubEnabled) throw ex;
+            }
+        }
+        return Map.of(
+                "status", "FAILED",
+                "extractionMethod", "NONE",
+                "pageCount", 0,
+                "scannedPdf", false,
+                "extractedText", "",
+                "errorMessage", "Python PDF extraction endpoint is unreachable"
+        );
+    }
+
+    @Override
+    public Map<String, Object> generateQuestionsLocal(String endpointUrl, Map<String, Object> request) {
+        if (endpointUrl != null && !endpointUrl.isBlank()) {
+            return restClient.post()
+                    .uri(endpointUrl + "/generate")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(request)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<Map<String, Object>>() {});
+        }
+        throw new IllegalStateException("Python questions endpoint URL is not configured");
+    }
+
+    @Override
+    public Map<String, Object> getOllamaStatus(String endpointUrl) {
+        if (endpointUrl != null && !endpointUrl.isBlank()) {
+            try {
+                return restClient.get()
+                        .uri(endpointUrl + "/ollama-status")
+                        .retrieve()
+                        .body(new ParameterizedTypeReference<Map<String, Object>>() {});
+            } catch (RestClientException ex) {
+                return Map.of(
+                        "available", false,
+                        "reachable", false,
+                        "installedModels", List.of(),
+                        "error", ex.getMessage()
+                );
+            }
+        }
+        return Map.of("available", false, "reachable", false, "installedModels", List.of(), "error", "URL not configured");
     }
 }

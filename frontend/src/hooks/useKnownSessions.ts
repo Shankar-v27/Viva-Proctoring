@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { getSession } from '@/lib/api/endpoints';
+import { getAllSessions, getSession } from '@/lib/api/endpoints';
+import { useAuth } from '@/lib/auth/AuthContext';
 import { getKnownSessionIds, registerKnownSessionId, removeKnownSessionId } from '@/lib/sessionRegistry';
 import type { VivaSessionResponse } from '@/types/api';
 
 export function useKnownSessions() {
+  const { isManagement, isAuthenticated } = useAuth();
   const [sessionIds, setSessionIds] = useState<string[]>(() => getKnownSessionIds());
 
   useEffect(() => {
@@ -18,8 +20,13 @@ export function useKnownSessions() {
   }, []);
 
   const query = useQuery({
-    queryKey: ['sessions', 'known', sessionIds],
+    queryKey: ['sessions', 'known', isManagement, sessionIds],
+    enabled: isAuthenticated,
     queryFn: async (): Promise<VivaSessionResponse[]> => {
+      if (isManagement) {
+        const all = await getAllSessions();
+        return all.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      }
       if (sessionIds.length === 0) return [];
       const settled = await Promise.allSettled(sessionIds.map((id) => getSession(id)));
       const valid: VivaSessionResponse[] = [];
@@ -27,7 +34,6 @@ export function useKnownSessions() {
         if (res.status === 'fulfilled') {
           valid.push(res.value);
         } else {
-          // Prune 404 session IDs from stale local registry without swallowing backend outage
           const errStatus = (res.reason as { status?: number })?.status;
           if (errStatus === 404) {
             removeKnownSessionId(sessionIds[idx]);

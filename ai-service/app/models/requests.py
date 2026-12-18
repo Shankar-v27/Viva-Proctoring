@@ -8,6 +8,7 @@ WorkloadLiteral = Literal[
     "IDENTITY_VERIFICATION",
     "FACE_DETECTION",
     "MULTIPLE_FACE_DETECTION",
+    "STUDENT_ABSENCE_DETECTION",
     "OBJECT_DETECTION",
 ]
 
@@ -32,6 +33,8 @@ class AnswerEvaluationRequest(BaseModel):
     questionText: Optional[str] = Field(default=None)
     studentAnswer: str = Field(..., min_length=1)
     referenceAnswer: Optional[str] = Field(default=None)
+    rubric: Optional[str] = Field(default=None)
+    maxMarks: Optional[float] = Field(default=10.0, gt=0)
     complexity: Optional[str] = Field(default=None)
     executionPath: Optional[str] = Field(default=None)
 
@@ -68,6 +71,10 @@ class FollowUpRequest(BaseModel):
     question: Optional[str] = Field(default=None)
     questionText: Optional[str] = Field(default=None)
     studentAnswer: Optional[str] = Field(default=None)
+    referenceAnswer: Optional[str] = Field(default=None)
+    rubric: Optional[str] = Field(default=None)
+    previousFollowUps: Optional[List[str]] = Field(default=None)
+    maxFollowUps: Optional[int] = Field(default=None, ge=0)
     topic: Optional[str] = Field(default=None)
     orderNumber: Optional[int] = Field(default=2, ge=1)
     depth: Optional[str] = Field(default=None)

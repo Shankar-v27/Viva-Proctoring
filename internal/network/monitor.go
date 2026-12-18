@@ -40,6 +40,13 @@ func (nm *NetworkManager) GetLatencyMs() float64 {
 	return nm.simLatencyMs
 }
 
+// Snapshot returns current status, latencyMs, and bandwidthKbps atomically
+func (nm *NetworkManager) Snapshot() (config.NetworkStatus, float64, float64) {
+	nm.mu.RLock()
+	defer nm.mu.RUnlock()
+	return nm.currentStatus, nm.simLatencyMs, nm.simBandwidth
+}
+
 // IsAvailable returns true if network is not OFFLINE
 func (nm *NetworkManager) IsAvailable() bool {
 	nm.mu.RLock()

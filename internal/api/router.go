@@ -17,6 +17,11 @@ func SetupRouter(h *Handler) http.Handler {
 	mux.HandleFunc("/metrics", h.HandleMetrics)
 	mux.HandleFunc("/routing/history", h.HandleHistory)
 
+	// Official PS1 Compatibility Endpoints
+	mux.HandleFunc("/api/v1/health", h.HandleHealth)
+	mux.HandleFunc("/api/v1/resource-status", h.HandleResources)
+	mux.HandleFunc("/api/v1/route", h.HandleRoute)
+
 	// Simulation and Benchmark Extensions
 	mux.HandleFunc("/simulate/condition", h.HandleSimulate)
 	mux.HandleFunc("/benchmark/compare", h.HandleBenchmarkCompare)
