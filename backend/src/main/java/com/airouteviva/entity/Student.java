@@ -19,6 +19,18 @@ public class Student {
     @Column(name = "name", nullable = false, length = 128)
     private String name;
 
+    @Column(name = "email", length = 160)
+    private String email;
+
+    @Column(name = "department", length = 128)
+    private String department;
+
+    @Column(name = "active", nullable = false)
+    private boolean active = true;
+
+    @Column(name = "enrollment_photo_path", length = 512)
+    private String enrollmentPhotoPath;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -66,6 +78,38 @@ public class Student {
 
     public void setName(String name) {
         this.name = name;
+    }
+
+    public String getEmail() {
+        return email;
+    }
+
+    public void setEmail(String email) {
+        this.email = email;
+    }
+
+    public String getDepartment() {
+        return department;
+    }
+
+    public void setDepartment(String department) {
+        this.department = department;
+    }
+
+    public boolean isActive() {
+        return active;
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
+    }
+
+    public String getEnrollmentPhotoPath() {
+        return enrollmentPhotoPath;
+    }
+
+    public void setEnrollmentPhotoPath(String enrollmentPhotoPath) {
+        this.enrollmentPhotoPath = enrollmentPhotoPath;
     }
 
     public Instant getCreatedAt() {

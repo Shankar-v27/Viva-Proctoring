@@ -25,6 +25,8 @@ import type { ExecutionPath } from '@/types/api';
 const COLORS: Record<ExecutionPath, string> = {
   HIGHER_CAPABILITY_LOCAL: '#8b5cf6',
   LIGHTWEIGHT_LOCAL: '#06b6d4',
+  LOCAL_MODEL: '#a855f7',
+  CLOUD_API: '#0ea5e9',
   SIMULATED_CLOUD: '#3b82f6',
   CACHE: '#10b981',
   OFFLINE_FALLBACK: '#f59e0b',

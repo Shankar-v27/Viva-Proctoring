@@ -1,0 +1,512 @@
+package com.airouteviva.service;
+
+import com.airouteviva.client.GoRouterClient;
+import com.airouteviva.client.python.PythonAIClient;
+import com.airouteviva.dto.request.CreateQuestionBankItemRequest;
+import com.airouteviva.dto.request.GenerateQuestionsRequest;
+import com.airouteviva.dto.response.AIOrchestrationResult;
+import com.airouteviva.dto.response.QuestionBankDocumentResponse;
+import com.airouteviva.dto.response.QuestionBankItemResponse;
+import com.airouteviva.dto.response.QuestionGenerationResponse;
+import com.airouteviva.entity.QuestionBankDocument;
+import com.airouteviva.entity.QuestionBankItem;
+import com.airouteviva.entity.enums.*;
+import com.airouteviva.exception.InvalidSessionStateException;
+import com.airouteviva.exception.ResourceNotFoundException;
+import com.airouteviva.repository.QuestionBankDocumentRepository;
+import com.airouteviva.repository.QuestionBankItemRepository;
+import com.airouteviva.security.SecurityUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.*;
+
+@Service
+public class QuestionBankService {
+
+    private static final Logger log = LoggerFactory.getLogger(QuestionBankService.class);
+    private static final long MAX_PDF_BYTES = 25L * 1024 * 1024;
+
+    private final QuestionBankDocumentRepository documentRepository;
+    private final QuestionBankItemRepository questionRepository;
+    private final PythonAIClient pythonAIClient;
+    private final CloudQuestionGenerationService cloudService;
+    private final AIOrchestrationService aiOrchestrationService;
+    private final GoRouterClient goRouterClient;
+    private final String documentsUrl;
+    private final String questionsUrl;
+    private final String evidenceStoragePath;
+
+    public QuestionBankService(
+            QuestionBankDocumentRepository documentRepository,
+            QuestionBankItemRepository questionRepository,
+            PythonAIClient pythonAIClient,
+            CloudQuestionGenerationService cloudService,
+            AIOrchestrationService aiOrchestrationService,
+            GoRouterClient goRouterClient,
+            @Value("${app.python-ai.documents-url:http://localhost:8001/documents}") String documentsUrl,
+            @Value("${app.python-ai.questions-url:http://localhost:8001/questions}") String questionsUrl,
+            @Value("${app.evidence.storage-path:./data/evidence}") String evidenceStoragePath
+    ) {
+        this.documentRepository = documentRepository;
+        this.questionRepository = questionRepository;
+        this.pythonAIClient = pythonAIClient;
+        this.cloudService = cloudService;
+        this.aiOrchestrationService = aiOrchestrationService;
+        this.goRouterClient = goRouterClient;
+        this.documentsUrl = documentsUrl;
+        this.questionsUrl = questionsUrl;
+        this.evidenceStoragePath = evidenceStoragePath;
+    }
+
+    @Transactional
+    public QuestionBankDocumentResponse uploadAndExtractPdf(MultipartFile file, String subject) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("PDF file is required");
+        }
+        if (file.getSize() > MAX_PDF_BYTES) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "PDF exceeds 25 MB limit");
+        }
+
+        String originalName = file.getOriginalFilename() != null ? Paths.get(file.getOriginalFilename()).getFileName().toString() : "document.pdf";
+        String contentType = file.getContentType() != null ? file.getContentType().toLowerCase(Locale.ROOT) : "";
+        if (!originalName.toLowerCase(Locale.ROOT).endsWith(".pdf") && !contentType.contains("pdf")) {
+            throw new IllegalArgumentException("Only PDF files are accepted");
+        }
+
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (IOException ex) {
+            throw new IllegalArgumentException("Unable to read uploaded PDF bytes");
+        }
+
+        // Verify actual %PDF- magic header
+        String head = new String(bytes, 0, Math.min(bytes.length, 32), StandardCharsets.US_ASCII).trim();
+        if (!head.startsWith("%PDF-")) {
+            throw new IllegalArgumentException("Invalid PDF content: missing %PDF- header");
+        }
+
+        String docId = "DOC-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        String safeFileName = docId + ".pdf";
+        Path pdfDir = Paths.get(evidenceStoragePath, "question_bank_pdfs").toAbsolutePath().normalize();
+        Path targetPath = pdfDir.resolve(safeFileName).normalize();
+        if (!targetPath.startsWith(pdfDir)) {
+            throw new IllegalArgumentException("Unsafe PDF storage path");
+        }
+
+        try {
+            Files.createDirectories(pdfDir);
+            Files.write(targetPath, bytes);
+        } catch (IOException ex) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to store PDF locally");
+        }
+
+        QuestionBankDocument doc = new QuestionBankDocument();
+        doc.setDocId(docId);
+        doc.setOriginalFilename(originalName);
+        doc.setStoragePath(targetPath.toString());
+        doc.setFileSizeBytes((long) bytes.length);
+        doc.setSha256(sha256Hex(bytes));
+        doc.setSubject(subject != null && !subject.isBlank() ? subject.trim() : null);
+        doc.setStatus(DocumentStatus.UPLOADED);
+        doc.setUploadedBy(SecurityUtils.getCurrentUser().map(u -> u.getUsername()).orElse("management"));
+
+        try {
+            Map<String, Object> extracted = pythonAIClient.extractPdf(documentsUrl, bytes, originalName);
+            String extStatus = String.valueOf(extracted.getOrDefault("status", "FAILED"));
+            doc.setExtractionMethod(strOrNull(extracted.get("extractionMethod")));
+            doc.setPageCount(intOrNull(extracted.get("pageCount")));
+            doc.setScannedPdf(Boolean.TRUE.equals(extracted.get("scannedPdf")));
+            doc.setExtractedText(strOrNull(extracted.get("extractedText")));
+            doc.setErrorMessage(strOrNull(extracted.get("errorMessage")));
+            if ("OCR_EXTRACTED".equalsIgnoreCase(extStatus)) {
+                doc.setStatus(DocumentStatus.OCR_EXTRACTED);
+            } else if ("EXTRACTED".equalsIgnoreCase(extStatus)) {
+                doc.setStatus(DocumentStatus.EXTRACTED);
+            } else {
+                doc.setStatus(DocumentStatus.FAILED);
+            }
+        } catch (Exception ex) {
+            log.warn("Local PDF extraction failed for {}: {}", docId, ex.getMessage());
+            doc.setStatus(DocumentStatus.FAILED);
+            doc.setExtractionMethod("NONE");
+            doc.setErrorMessage("Local PDF extraction error: " + ex.getMessage());
+        }
+
+        doc = documentRepository.save(doc);
+        return mapDocument(doc);
+    }
+
+    @Transactional(readOnly = true)
+    public List<QuestionBankDocumentResponse> listDocuments() {
+        return documentRepository.findAllByOrderByCreatedAtDesc().stream()
+                .map(this::mapDocument)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public QuestionBankDocumentResponse getDocument(String docId) {
+        QuestionBankDocument doc = documentRepository.findByDocId(docId)
+                .orElseThrow(() -> new ResourceNotFoundException("Question bank PDF not found: " + docId));
+        return mapDocument(doc);
+    }
+
+    @Transactional
+    public QuestionBankItemResponse createManualQuestion(CreateQuestionBankItemRequest req) {
+        QuestionBankItem item = new QuestionBankItem();
+        item.setQuestionId("QB-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
+        item.setSubject(req.getSubject().trim());
+        item.setTopic(req.getTopic().trim());
+        item.setDifficulty(req.getDifficulty() != null ? req.getDifficulty() : QuestionDifficulty.MEDIUM);
+        item.setQuestionFormat(req.getQuestionFormat() != null && !req.getQuestionFormat().isBlank()
+                ? req.getQuestionFormat().trim().toUpperCase(Locale.ROOT)
+                : "CONCEPTUAL");
+        item.setQuestionText(req.getQuestionText().trim());
+        item.setExpectedAnswer(req.getExpectedAnswer().trim());
+        item.setMaxMarks(req.getMaxMarks() != null ? req.getMaxMarks() : 10.0);
+        item.setEvaluationRubric(strOrNull(req.getEvaluationRubric()));
+        item.setStatus(QuestionStatus.DRAFT);
+        item.setSourceType("MANUAL");
+        item.setSourceDocumentId(strOrNull(req.getSourceDocumentId()));
+        item.setGenerationPath("MANUAL");
+        item.setCreatedBy(SecurityUtils.getCurrentUser().map(u -> u.getUsername()).orElse("management"));
+        return mapItem(questionRepository.save(item));
+    }
+
+    @Transactional
+    public QuestionBankItemResponse updateQuestion(String questionId, CreateQuestionBankItemRequest req) {
+        QuestionBankItem item = questionRepository.findByQuestionId(questionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Question not found: " + questionId));
+        if (item.getStatus() == QuestionStatus.ARCHIVED) {
+            throw new InvalidSessionStateException("Archived questions cannot be edited");
+        }
+        item.setSubject(req.getSubject().trim());
+        item.setTopic(req.getTopic().trim());
+        if (req.getDifficulty() != null) {
+            item.setDifficulty(req.getDifficulty());
+        }
+        if (req.getQuestionFormat() != null && !req.getQuestionFormat().isBlank()) {
+            item.setQuestionFormat(req.getQuestionFormat().trim().toUpperCase(Locale.ROOT));
+        }
+        item.setQuestionText(req.getQuestionText().trim());
+        item.setExpectedAnswer(req.getExpectedAnswer().trim());
+        if (req.getMaxMarks() != null) {
+            item.setMaxMarks(req.getMaxMarks());
+        }
+        item.setEvaluationRubric(strOrNull(req.getEvaluationRubric()));
+        return mapItem(questionRepository.save(item));
+    }
+
+    @Transactional
+    public QuestionBankItemResponse approveQuestion(String questionId) {
+        QuestionBankItem item = questionRepository.findByQuestionId(questionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Question not found: " + questionId));
+        item.setStatus(QuestionStatus.APPROVED);
+        item.setApprovedBy(SecurityUtils.getCurrentUser().map(u -> u.getUsername()).orElse("management"));
+        return mapItem(questionRepository.save(item));
+    }
+
+    @Transactional
+    public QuestionBankItemResponse archiveQuestion(String questionId) {
+        QuestionBankItem item = questionRepository.findByQuestionId(questionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Question not found: " + questionId));
+        item.setStatus(QuestionStatus.ARCHIVED);
+        return mapItem(questionRepository.save(item));
+    }
+
+    @Transactional
+    public void deleteDraftQuestion(String questionId) {
+        QuestionBankItem item = questionRepository.findByQuestionId(questionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Question not found: " + questionId));
+        if (item.getStatus() != QuestionStatus.DRAFT) {
+            throw new InvalidSessionStateException("Only DRAFT questions can be deleted; archive APPROVED questions instead");
+        }
+        questionRepository.delete(item);
+    }
+
+    @Transactional(readOnly = true)
+    public List<QuestionBankItemResponse> listQuestions(
+            String subject,
+            String topic,
+            QuestionDifficulty difficulty,
+            QuestionStatus status,
+            String sourceDocumentId,
+            String query
+    ) {
+        String qLower = query != null && !query.isBlank() ? query.trim().toLowerCase(Locale.ROOT) : null;
+        return questionRepository.findAllByOrderByCreatedAtDesc().stream()
+                .filter(i -> subject == null || subject.isBlank() || i.getSubject().equalsIgnoreCase(subject.trim()))
+                .filter(i -> topic == null || topic.isBlank() || i.getTopic().toLowerCase(Locale.ROOT).contains(topic.trim().toLowerCase(Locale.ROOT)))
+                .filter(i -> difficulty == null || i.getDifficulty() == difficulty)
+                .filter(i -> status == null || i.getStatus() == status)
+                .filter(i -> sourceDocumentId == null || sourceDocumentId.isBlank() || sourceDocumentId.equals(i.getSourceDocumentId()))
+                .filter(i -> qLower == null
+                        || i.getQuestionText().toLowerCase(Locale.ROOT).contains(qLower)
+                        || i.getTopic().toLowerCase(Locale.ROOT).contains(qLower)
+                        || i.getSubject().toLowerCase(Locale.ROOT).contains(qLower))
+                .map(this::mapItem)
+                .toList();
+    }
+
+    public Map<String, Object> getAIStatus() {
+        var cloud = cloudService.getAvailability();
+        Map<String, Object> ollama = pythonAIClient.getOllamaStatus(questionsUrl);
+        Map<String, Object> goHealth = Map.of("status", "DOWN");
+        try {
+            goHealth = goRouterClient.getHealth();
+        } catch (Exception ex) {
+            goHealth = Map.of("status", "DOWN", "error", ex.getMessage());
+        }
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("cloud", Map.of(
+                "configured", cloud.configured(),
+                "provider", cloud.provider(),
+                "model", cloud.model() != null ? cloud.model() : "",
+                "reason", cloud.reason()
+        ));
+        res.put("ollama", ollama);
+        res.put("goRouter", goHealth);
+        return res;
+    }
+
+    @Transactional
+    @SuppressWarnings("unchecked")
+    public QuestionGenerationResponse generateQuestions(GenerateQuestionsRequest req) {
+        String mode = req.getExecutionMode().trim().toUpperCase(Locale.ROOT);
+        if (!"CLOUD_API".equals(mode) && !"LOCAL_MODEL".equals(mode)) {
+            throw new IllegalArgumentException("executionMode must be CLOUD_API or LOCAL_MODEL");
+        }
+
+        String sourceType = req.getSourceType() != null ? req.getSourceType().trim().toUpperCase(Locale.ROOT) : "TOPIC";
+        String sourceText = resolveSourceMaterial(req, sourceType);
+
+        var cloudAvail = cloudService.getAvailability();
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("subject", req.getSubject().trim());
+        payload.put("topic", req.getTopic().trim());
+        payload.put("difficulty", req.getDifficulty() != null ? req.getDifficulty().name() : "MEDIUM");
+        payload.put("count", req.getCount() != null ? req.getCount() : 3);
+        payload.put("questionFormat", req.getQuestionFormat() != null ? req.getQuestionFormat().trim().toUpperCase(Locale.ROOT) : "CONCEPTUAL");
+        payload.put("marksPerQuestion", req.getMarksPerQuestion() != null ? req.getMarksPerQuestion() : 10.0);
+        if (req.getEvaluationRubric() != null && !req.getEvaluationRubric().isBlank()) {
+            payload.put("evaluationRubric", req.getEvaluationRubric().trim());
+        }
+        if (sourceText != null && !sourceText.isBlank()) {
+            payload.put("sourceText", sourceText);
+        }
+        payload.put("requestedPath", mode);
+        payload.put("strictRequestedPath", mode);
+        payload.put("cloudConfigured", cloudAvail.configured());
+        payload.put("sourceType", sourceType);
+
+        AIOrchestrationResult orch = aiOrchestrationService.orchestrateAIRequest(
+                "MGMT-QGEN",
+                WorkloadType.QUESTION_GENERATION,
+                Complexity.HIGH,
+                Priority.MEDIUM,
+                payload
+        );
+
+        Map<String, Object> execOut = orch.getExecutionOutput() instanceof Map<?, ?> m
+                ? (Map<String, Object>) m
+                : Map.of();
+
+        List<Map<String, Object>> generatedList = execOut.get("questions") instanceof List<?> rawList
+                ? (List<Map<String, Object>>) rawList
+                : List.of();
+
+        if (generatedList.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "AI provider returned no generated questions");
+        }
+
+        String creator = SecurityUtils.getCurrentUser().map(u -> u.getUsername()).orElse("management");
+        String selectedPath = orch.getRoutingDecision().getSelectedPath().name();
+        String persistedSourceType = switch (sourceType) {
+            case "PDF_DOCUMENT" -> "AI_PDF";
+            case "EXISTING_BANK" -> "AI_EXISTING_BANK";
+            default -> "AI_TOPIC";
+        };
+
+        List<QuestionBankItemResponse> savedResponses = new ArrayList<>();
+        for (Map<String, Object> itemMap : generatedList) {
+            String qText = strOrNull(itemMap.get("questionText"));
+            String expAns = strOrNull(itemMap.get("expectedAnswer"));
+            if (qText == null || expAns == null) continue;
+
+            QuestionBankItem entity = new QuestionBankItem();
+            entity.setQuestionId("QB-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
+            entity.setSubject(req.getSubject().trim());
+            entity.setTopic(req.getTopic().trim());
+            entity.setDifficulty(req.getDifficulty() != null ? req.getDifficulty() : QuestionDifficulty.MEDIUM);
+            entity.setQuestionFormat(strOrNull(itemMap.get("questionFormat")) != null
+                    ? String.valueOf(itemMap.get("questionFormat"))
+                    : "CONCEPTUAL");
+            entity.setQuestionText(truncate(qText, 2048));
+            entity.setExpectedAnswer(truncate(expAns, 4096));
+            entity.setMaxMarks(doubleOrDefault(itemMap.get("maxMarks"), req.getMarksPerQuestion() != null ? req.getMarksPerQuestion() : 10.0));
+            entity.setEvaluationRubric(truncate(strOrNull(itemMap.get("evaluationRubric")), 2048));
+            entity.setStatus(QuestionStatus.DRAFT);
+            entity.setSourceType(persistedSourceType);
+            entity.setSourceDocumentId("PDF_DOCUMENT".equals(sourceType) ? strOrNull(req.getSourceDocumentId()) : null);
+            entity.setGenerationPath(selectedPath);
+            entity.setCreatedBy(creator);
+            savedResponses.add(mapItem(questionRepository.save(entity)));
+        }
+
+        QuestionGenerationResponse resp = new QuestionGenerationResponse();
+        resp.setRequestId(orch.getAiRequest().getRequestId());
+        resp.setSelectedPath(selectedPath);
+        resp.setReasoning(orch.getRoutingDecision().getReasoning());
+        resp.setProvider(strOrNull(execOut.get("provider")));
+        resp.setModel(strOrNull(execOut.get("model")));
+        resp.setRoutingLatencyMs(orch.getRoutingLatencyMs());
+        resp.setAiInferenceLatencyMs(orch.getAiInferenceLatencyMs());
+        resp.setEstimatedCost(orch.getRoutingDecision().getEstimatedCost());
+        resp.setQuestions(savedResponses);
+        return resp;
+    }
+
+    private String resolveSourceMaterial(GenerateQuestionsRequest req, String sourceType) {
+        if ("PDF_DOCUMENT".equals(sourceType)) {
+            if (req.getSourceDocumentId() == null || req.getSourceDocumentId().isBlank()) {
+                throw new IllegalArgumentException("sourceDocumentId is required when sourceType is PDF_DOCUMENT");
+            }
+            QuestionBankDocument doc = documentRepository.findByDocId(req.getSourceDocumentId().trim())
+                    .orElseThrow(() -> new ResourceNotFoundException("Uploaded PDF not found: " + req.getSourceDocumentId()));
+            if (doc.getStatus() == DocumentStatus.FAILED || doc.getExtractedText() == null || doc.getExtractedText().isBlank()) {
+                throw new InvalidSessionStateException(
+                        "PDF document " + doc.getDocId() + " has no extracted text: "
+                                + (doc.getErrorMessage() != null ? doc.getErrorMessage() : doc.getStatus())
+                );
+            }
+            return doc.getExtractedText();
+        }
+        if ("EXISTING_BANK".equals(sourceType)) {
+            List<QuestionBankItem> items;
+            if (req.getSourceQuestionIds() != null && !req.getSourceQuestionIds().isEmpty()) {
+                items = questionRepository.findByQuestionIdIn(req.getSourceQuestionIds());
+            } else {
+                items = questionRepository.findAllByOrderByCreatedAtDesc().stream()
+                        .filter(i -> i.getSubject().equalsIgnoreCase(req.getSubject().trim()))
+                        .limit(8)
+                        .toList();
+            }
+            if (items.isEmpty()) {
+                throw new IllegalArgumentException("No existing question-bank items matched as source material");
+            }
+            StringBuilder sb = new StringBuilder();
+            for (QuestionBankItem q : items) {
+                sb.append("Q: ").append(q.getQuestionText()).append("\n")
+                        .append("A: ").append(q.getExpectedAnswer()).append("\n\n");
+            }
+            return sb.toString();
+        }
+        return null;
+    }
+
+    private QuestionBankDocumentResponse mapDocument(QuestionBankDocument d) {
+        QuestionBankDocumentResponse r = new QuestionBankDocumentResponse();
+        r.setDocId(d.getDocId());
+        r.setOriginalFilename(d.getOriginalFilename());
+        r.setFileSizeBytes(d.getFileSizeBytes());
+        r.setSha256(d.getSha256());
+        r.setSubject(d.getSubject());
+        r.setStatus(d.getStatus());
+        r.setExtractionMethod(d.getExtractionMethod());
+        r.setPageCount(d.getPageCount());
+        r.setScannedPdf(d.isScannedPdf());
+        r.setExtractedText(d.getExtractedText());
+        if (d.getExtractedText() != null) {
+            r.setCharCount(d.getExtractedText().length());
+            r.setExtractedTextPreview(d.getExtractedText().length() > 500
+                    ? d.getExtractedText().substring(0, 500) + "..."
+                    : d.getExtractedText());
+        } else {
+            r.setCharCount(0);
+        }
+        r.setErrorMessage(d.getErrorMessage());
+        r.setUploadedBy(d.getUploadedBy());
+        r.setCreatedAt(d.getCreatedAt());
+        return r;
+    }
+
+    private QuestionBankItemResponse mapItem(QuestionBankItem item) {
+        QuestionBankItemResponse r = new QuestionBankItemResponse();
+        r.setQuestionId(item.getQuestionId());
+        r.setSubject(item.getSubject());
+        r.setTopic(item.getTopic());
+        r.setDifficulty(item.getDifficulty());
+        r.setQuestionFormat(item.getQuestionFormat());
+        r.setQuestionText(item.getQuestionText());
+        r.setExpectedAnswer(item.getExpectedAnswer());
+        r.setMaxMarks(item.getMaxMarks());
+        r.setEvaluationRubric(item.getEvaluationRubric());
+        r.setStatus(item.getStatus());
+        r.setSourceType(item.getSourceType());
+        r.setSourceDocumentId(item.getSourceDocumentId());
+        r.setGenerationPath(item.getGenerationPath());
+        r.setCreatedBy(item.getCreatedBy());
+        r.setApprovedBy(item.getApprovedBy());
+        r.setCreatedAt(item.getCreatedAt());
+        r.setUpdatedAt(item.getUpdatedAt());
+        return r;
+    }
+
+    private static String sha256Hex(byte[] bytes) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(String.format("%02x", b));
+            }
+            return sb.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    private static String strOrNull(Object o) {
+        if (o == null) return null;
+        String s = String.valueOf(o).trim();
+        return s.isEmpty() ? null : s;
+    }
+
+    private static Integer intOrNull(Object o) {
+        if (o instanceof Number n) return n.intValue();
+        try {
+            return o != null ? Integer.parseInt(String.valueOf(o)) : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static double doubleOrDefault(Object o, double def) {
+        if (o instanceof Number n) return n.doubleValue();
+        try {
+            return o != null ? Double.parseDouble(String.valueOf(o)) : def;
+        } catch (NumberFormatException e) {
+            return def;
+        }
+    }
+
+    private static String truncate(String val, int max) {
+        if (val == null) return null;
+        return val.length() <= max ? val : val.substring(0, max);
+    }
+}

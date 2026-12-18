@@ -3,23 +3,36 @@ import { apiClient, PYTHON_INFO_URL } from './client';
 import type {
   AIOrchestrationResult,
   AIRequestEntity,
+  AuthResponse,
   CreateAIWorkloadRequest,
+  CreateQuestionBankItemRequest,
   CreateSessionRequest,
   CreateStudentRequest,
+  CreateUserRequest,
   FollowUpQuestionResponse,
   GenerateFollowUpRequest,
+  GenerateQuestionsRequest,
   GoBenchmarkCompareResponse,
   GoMetricsResponse,
   GoResourceState,
   GoRoutingHistoryResponse,
+  LoginRequest,
   ProctoringEventRequest,
   ProctoringEventResponse,
   ProctoringEventType,
   PythonServiceInfo,
+  QuestionBankAIStatus,
+  QuestionBankDocumentResponse,
+  QuestionBankItemResponse,
+  QuestionDifficulty,
+  QuestionGenerationResponse,
+  QuestionStatus,
   ResourceSnapshot,
   SessionRoutingRecordResponse,
   StudentResponse,
   SubmitAnswerRequest,
+  UpdateStudentRequest,
+  UserProfile,
   VivaAnswerResponse,
   VivaQuestionResponse,
   VivaReportResponse,
@@ -30,11 +43,50 @@ import type {
 // Health probes (read-only)
 export async function checkSpringBootHealth(): Promise<boolean> {
   try {
-    const res = await apiClient.get('/v3/api-docs', { timeout: 3500 });
+    const res = await apiClient.get('/api/health', { timeout: 3500 });
     return res.status === 200;
   } catch {
     return false;
   }
+}
+
+// Authentication & Users
+export async function loginManagement(payload: LoginRequest): Promise<AuthResponse> {
+  const { data } = await apiClient.post<AuthResponse>('/api/auth/management/login', payload);
+  return data;
+}
+
+export async function loginStudent(payload: LoginRequest): Promise<AuthResponse> {
+  const { data } = await apiClient.post<AuthResponse>('/api/auth/student/login', payload);
+  return data;
+}
+
+export async function getCurrentUser(): Promise<UserProfile> {
+  const { data } = await apiClient.get<UserProfile>('/api/auth/me');
+  return data;
+}
+
+export async function logoutUser(): Promise<void> {
+  try {
+    await apiClient.post('/api/auth/logout');
+  } catch {
+    // stateless logout
+  }
+}
+
+export async function adminListUsers(): Promise<UserProfile[]> {
+  const { data } = await apiClient.get<UserProfile[]>('/api/admin/users');
+  return data;
+}
+
+export async function adminCreateUser(payload: CreateUserRequest): Promise<UserProfile> {
+  const { data } = await apiClient.post<UserProfile>('/api/admin/users', payload);
+  return data;
+}
+
+export async function adminUpdateUserStatus(userId: string, active: boolean): Promise<UserProfile> {
+  const { data } = await apiClient.patch<UserProfile>(`/api/admin/users/${encodeURIComponent(userId)}/status`, { active });
+  return data;
 }
 
 export async function fetchPythonInfo(): Promise<PythonServiceInfo | null> {
@@ -56,8 +108,10 @@ export async function checkPythonHealth(): Promise<boolean> {
 }
 
 // Students
-export async function getStudents(): Promise<StudentResponse[]> {
-  const { data } = await apiClient.get<StudentResponse[]>('/api/students');
+export async function getStudents(query?: string): Promise<StudentResponse[]> {
+  const { data } = await apiClient.get<StudentResponse[]>('/api/students', {
+    params: query ? { q: query } : undefined,
+  });
   return data;
 }
 
@@ -71,7 +125,47 @@ export async function createStudent(payload: CreateStudentRequest): Promise<Stud
   return data;
 }
 
+export async function updateStudent(studentId: string, payload: UpdateStudentRequest): Promise<StudentResponse> {
+  const { data } = await apiClient.patch<StudentResponse>(`/api/students/${encodeURIComponent(studentId)}`, payload);
+  return data;
+}
+
+export async function bulkCreateStudentsCsv(file: File): Promise<{
+  createdCount: number;
+  skippedCount: number;
+  created: StudentResponse[];
+  skipped: string[];
+}> {
+  const form = new FormData();
+  form.append('file', file);
+  const { data } = await apiClient.post('/api/students/bulk', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return data;
+}
+
+export async function uploadStudentPhoto(studentId: string, photo: File | Blob): Promise<StudentResponse> {
+  const form = new FormData();
+  form.append('photo', photo, photo instanceof File ? photo.name : `${studentId}.jpg`);
+  const { data } = await apiClient.post<StudentResponse>(
+    `/api/students/${encodeURIComponent(studentId)}/photo`,
+    form,
+    { headers: { 'Content-Type': 'multipart/form-data' } }
+  );
+  return data;
+}
+
 // Viva Sessions
+export async function getAllSessions(): Promise<VivaSessionResponse[]> {
+  const { data } = await apiClient.get<VivaSessionResponse[]>('/api/viva/sessions');
+  return data;
+}
+
+export async function getMySessions(): Promise<VivaSessionResponse[]> {
+  const { data } = await apiClient.get<VivaSessionResponse[]>('/api/viva/sessions/my');
+  return data;
+}
+
 export async function createSession(payload: CreateSessionRequest): Promise<VivaSessionResponse> {
   const { data } = await apiClient.post<VivaSessionResponse>('/api/viva/sessions', payload);
   return data;
@@ -122,6 +216,7 @@ export async function submitAudioAnswer(
     filename?: string;
     language?: string;
     referenceAnswer?: string;
+    durationMs?: number;
   }
 ): Promise<VivaAnswerResponse> {
   const form = new FormData();
@@ -129,6 +224,9 @@ export async function submitAudioAnswer(
   form.append('audio', params.audio, params.filename || 'answer.webm');
   if (params.language) form.append('language', params.language);
   if (params.referenceAnswer) form.append('referenceAnswer', params.referenceAnswer);
+  if (params.durationMs != null && params.durationMs > 0) {
+    form.append('durationMs', String(Math.round(params.durationMs)));
+  }
 
   const { data } = await apiClient.post<VivaAnswerResponse>(
     `/api/viva/sessions/${encodeURIComponent(sessionId)}/answers/audio`,
@@ -163,6 +261,8 @@ export async function analyzeProctoringImage(params: {
   referenceImage?: Blob;
   severity?: EventSeverity;
   description?: string;
+  persistNormal?: boolean;
+  recordIncident?: boolean;
 }): Promise<ProctoringEventResponse> {
   const form = new FormData();
   form.append('sessionId', params.sessionId);
@@ -173,6 +273,8 @@ export async function analyzeProctoringImage(params: {
   }
   if (params.severity) form.append('severity', params.severity);
   if (params.description) form.append('description', params.description);
+  if (params.persistNormal !== undefined) form.append('persistNormal', String(params.persistNormal));
+  if (params.recordIncident !== undefined) form.append('recordIncident', String(params.recordIncident));
 
   const { data } = await apiClient.post<ProctoringEventResponse>('/api/proctoring/analyze', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
@@ -247,5 +349,81 @@ export async function simulateGoCondition(payload: Record<string, unknown>): Pro
 // Consolidated Reports
 export async function getSessionReport(sessionId: string): Promise<VivaReportResponse> {
   const { data } = await apiClient.get<VivaReportResponse>(`/api/reports/${encodeURIComponent(sessionId)}`);
+  return data;
+}
+
+// Question Bank & PDF Generation
+export async function listQuestionBankPdfs(): Promise<QuestionBankDocumentResponse[]> {
+  const { data } = await apiClient.get<QuestionBankDocumentResponse[]>('/api/question-bank/pdfs');
+  return data;
+}
+
+export async function uploadQuestionBankPdf(file: File, subject?: string): Promise<QuestionBankDocumentResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  if (subject) form.append('subject', subject);
+  const { data } = await apiClient.post<QuestionBankDocumentResponse>('/api/question-bank/pdfs', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return data;
+}
+
+export async function listQuestionBankItems(params?: {
+  subject?: string;
+  topic?: string;
+  difficulty?: QuestionDifficulty;
+  status?: QuestionStatus;
+  sourceDocumentId?: string;
+  q?: string;
+}): Promise<QuestionBankItemResponse[]> {
+  const { data } = await apiClient.get<QuestionBankItemResponse[]>('/api/question-bank/questions', { params });
+  return data;
+}
+
+export async function createQuestionBankItem(
+  payload: CreateQuestionBankItemRequest
+): Promise<QuestionBankItemResponse> {
+  const { data } = await apiClient.post<QuestionBankItemResponse>('/api/question-bank/questions', payload);
+  return data;
+}
+
+export async function updateQuestionBankItem(
+  questionId: string,
+  payload: CreateQuestionBankItemRequest
+): Promise<QuestionBankItemResponse> {
+  const { data } = await apiClient.put<QuestionBankItemResponse>(
+    `/api/question-bank/questions/${encodeURIComponent(questionId)}`,
+    payload
+  );
+  return data;
+}
+
+export async function approveQuestionBankItem(questionId: string): Promise<QuestionBankItemResponse> {
+  const { data } = await apiClient.post<QuestionBankItemResponse>(
+    `/api/question-bank/questions/${encodeURIComponent(questionId)}/approve`
+  );
+  return data;
+}
+
+export async function archiveQuestionBankItem(questionId: string): Promise<QuestionBankItemResponse> {
+  const { data } = await apiClient.post<QuestionBankItemResponse>(
+    `/api/question-bank/questions/${encodeURIComponent(questionId)}/archive`
+  );
+  return data;
+}
+
+export async function deleteQuestionBankDraft(questionId: string): Promise<void> {
+  await apiClient.delete(`/api/question-bank/questions/${encodeURIComponent(questionId)}`);
+}
+
+export async function getQuestionBankAIStatus(): Promise<QuestionBankAIStatus> {
+  const { data } = await apiClient.get<QuestionBankAIStatus>('/api/question-bank/ai-status');
+  return data;
+}
+
+export async function generateQuestionBankItems(
+  payload: GenerateQuestionsRequest
+): Promise<QuestionGenerationResponse> {
+  const { data } = await apiClient.post<QuestionGenerationResponse>('/api/question-bank/generate', payload);
   return data;
 }

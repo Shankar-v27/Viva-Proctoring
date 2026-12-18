@@ -35,6 +35,27 @@ public class VivaSession {
     @Column(name = "ended_at")
     private Instant endedAt;
 
+    @Column(name = "time_limit_minutes")
+    private Integer timeLimitMinutes;
+
+    @Column(name = "max_questions")
+    private Integer maxQuestions;
+
+    @Column(name = "max_followups")
+    private Integer maxFollowups = 2;
+
+    @Column(name = "proctoring_required", nullable = false)
+    private boolean proctoringRequired = true;
+
+    @Column(name = "scheduled_at")
+    private Instant scheduledAt;
+
+    @Column(name = "published", nullable = false)
+    private boolean published = true;
+
+    @Column(name = "created_by", length = 128)
+    private String createdBy;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -143,6 +164,62 @@ public class VivaSession {
 
     public void setEndedAt(Instant endedAt) {
         this.endedAt = endedAt;
+    }
+
+    public Integer getTimeLimitMinutes() {
+        return timeLimitMinutes;
+    }
+
+    public void setTimeLimitMinutes(Integer timeLimitMinutes) {
+        this.timeLimitMinutes = timeLimitMinutes;
+    }
+
+    public Integer getMaxQuestions() {
+        return maxQuestions;
+    }
+
+    public void setMaxQuestions(Integer maxQuestions) {
+        this.maxQuestions = maxQuestions;
+    }
+
+    public Integer getMaxFollowups() {
+        return maxFollowups;
+    }
+
+    public void setMaxFollowups(Integer maxFollowups) {
+        this.maxFollowups = maxFollowups;
+    }
+
+    public boolean isProctoringRequired() {
+        return proctoringRequired;
+    }
+
+    public void setProctoringRequired(boolean proctoringRequired) {
+        this.proctoringRequired = proctoringRequired;
+    }
+
+    public Instant getScheduledAt() {
+        return scheduledAt;
+    }
+
+    public void setScheduledAt(Instant scheduledAt) {
+        this.scheduledAt = scheduledAt;
+    }
+
+    public boolean isPublished() {
+        return published;
+    }
+
+    public void setPublished(boolean published) {
+        this.published = published;
+    }
+
+    public String getCreatedBy() {
+        return createdBy;
+    }
+
+    public void setCreatedBy(String createdBy) {
+        this.createdBy = createdBy;
     }
 
     public Instant getCreatedAt() {

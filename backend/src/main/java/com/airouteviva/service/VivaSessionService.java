@@ -14,12 +14,14 @@ import com.airouteviva.dto.response.VivaSessionResponse;
 import com.airouteviva.entity.*;
 import com.airouteviva.entity.enums.Complexity;
 import com.airouteviva.entity.enums.Priority;
+import com.airouteviva.entity.enums.QuestionStatus;
 import com.airouteviva.entity.enums.SessionStatus;
 import com.airouteviva.entity.enums.WorkloadType;
 import com.airouteviva.exception.DuplicateResourceException;
 import com.airouteviva.exception.InvalidSessionStateException;
 import com.airouteviva.exception.ResourceNotFoundException;
 import com.airouteviva.repository.*;
+import com.airouteviva.security.SecurityUtils;
 import com.airouteviva.websocket.VivaEventPublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -72,6 +74,7 @@ public class VivaSessionService {
     private final ResourceSnapshotRepository resourceSnapshotRepository;
     private final VivaReportRepository reportRepository;
     private final StudentRepository studentRepository;
+    private final QuestionBankItemRepository questionBankItemRepository;
     private final AIOrchestrationService aiOrchestrationService;
     private final VivaEventPublisher eventPublisher;
     private final String evidenceStoragePath;
@@ -89,6 +92,7 @@ public class VivaSessionService {
             ResourceSnapshotRepository resourceSnapshotRepository,
             VivaReportRepository reportRepository,
             StudentRepository studentRepository,
+            QuestionBankItemRepository questionBankItemRepository,
             AIOrchestrationService aiOrchestrationService,
             VivaEventPublisher eventPublisher,
             @Value("${app.evidence.storage-path:./data/evidence}") String evidenceStoragePath
@@ -105,6 +109,7 @@ public class VivaSessionService {
         this.resourceSnapshotRepository = resourceSnapshotRepository;
         this.reportRepository = reportRepository;
         this.studentRepository = studentRepository;
+        this.questionBankItemRepository = questionBankItemRepository;
         this.aiOrchestrationService = aiOrchestrationService;
         this.eventPublisher = eventPublisher;
         this.evidenceStoragePath = evidenceStoragePath;
@@ -125,23 +130,65 @@ public class VivaSessionService {
         }
 
         VivaSession session = new VivaSession(sessionId, request.getStudentId(), request.getTopic());
+        session.setTimeLimitMinutes(request.getTimeLimitMinutes());
+        session.setMaxQuestions(request.getMaxQuestions());
+        if (request.getMaxFollowups() != null) {
+            session.setMaxFollowups(request.getMaxFollowups());
+        }
+        if (request.getProctoringRequired() != null) {
+            session.setProctoringRequired(request.getProctoringRequired());
+        }
+        session.setScheduledAt(request.getScheduledAt());
+        if (request.getPublished() != null) {
+            session.setPublished(request.getPublished());
+        }
+        session.setCreatedBy(SecurityUtils.getCurrentUser().map(u -> u.getUsername()).orElse("management"));
         session = sessionRepository.save(session);
 
         List<VivaQuestionResponse> questionResponses = new ArrayList<>();
+        int nextOrder = 1;
         if (request.getQuestions() != null && !request.getQuestions().isEmpty()) {
             for (CreateQuestionRequest qReq : request.getQuestions()) {
                 String qId = qReq.getQuestionId() != null && !qReq.getQuestionId().isBlank()
                         ? qReq.getQuestionId()
                         : "Q-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
 
+                int orderNum = qReq.getOrderNumber() != null ? qReq.getOrderNumber() : nextOrder;
+                nextOrder = Math.max(nextOrder, orderNum + 1);
                 VivaQuestion question = new VivaQuestion(
                         qId,
                         sessionId,
                         qReq.getQuestionText(),
-                        qReq.getOrderNumber(),
+                        orderNum,
                         qReq.getQuestionType(),
                         qReq.getReferenceAnswer()
                 );
+                question = questionRepository.save(question);
+                questionResponses.add(mapQuestion(question));
+            }
+        }
+
+        if (request.getQuestionBankIds() != null && !request.getQuestionBankIds().isEmpty()) {
+            for (String bankId : request.getQuestionBankIds()) {
+                QuestionBankItem bankItem = questionBankItemRepository.findByQuestionId(bankId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Question bank item not found: " + bankId));
+                if (bankItem.getStatus() != QuestionStatus.APPROVED) {
+                    throw new InvalidSessionStateException(
+                            "Only APPROVED questions can be assigned to Viva sessions (" + bankId + " is " + bankItem.getStatus() + ")"
+                    );
+                }
+                String qId = "Q-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+                VivaQuestion question = new VivaQuestion(
+                        qId,
+                        sessionId,
+                        bankItem.getQuestionText(),
+                        nextOrder++,
+                        bankItem.getQuestionFormat(),
+                        bankItem.getExpectedAnswer()
+                );
+                question.setSourceBankQuestionId(bankItem.getQuestionId());
+                question.setMaxMarks(bankItem.getMaxMarks());
+                question.setEvaluationRubric(bankItem.getEvaluationRubric());
                 question = questionRepository.save(question);
                 questionResponses.add(mapQuestion(question));
             }
@@ -152,10 +199,31 @@ public class VivaSessionService {
     }
 
     @Transactional(readOnly = true)
+    public List<VivaSessionResponse> listAllSessions() {
+        return sessionRepository.findAll().stream()
+                .sorted(Comparator.comparing(VivaSession::getCreatedAt).reversed())
+                .map(s -> mapSession(s, getQuestionsInternal(s.getSessionId())))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<VivaSessionResponse> getMySessions() {
+        String studentId = SecurityUtils.requireCurrentUser().getStudentId();
+        if (studentId == null || studentId.isBlank()) {
+            return List.of();
+        }
+        return sessionRepository.findByStudentId(studentId).stream()
+                .sorted(Comparator.comparing(VivaSession::getCreatedAt).reversed())
+                .map(s -> mapSession(s, getQuestionsInternal(s.getSessionId())))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public VivaSessionResponse getSession(String sessionId) {
         VivaSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Session not found: " + sessionId));
-        List<VivaQuestionResponse> questions = getQuestions(sessionId);
+        SecurityUtils.assertStudentOwnsResource(session.getStudentId());
+        List<VivaQuestionResponse> questions = getQuestionsInternal(sessionId);
         return mapSession(session, questions);
     }
 
@@ -163,6 +231,7 @@ public class VivaSessionService {
     public VivaSessionResponse startSession(String sessionId) {
         VivaSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Session not found: " + sessionId));
+        SecurityUtils.assertStudentOwnsResource(session.getStudentId());
 
         if (session.getStatus() != SessionStatus.CREATED) {
             throw new InvalidSessionStateException("Cannot start session in status: " + session.getStatus());
@@ -186,6 +255,7 @@ public class VivaSessionService {
     public VivaSessionResponse completeSession(String sessionId) {
         VivaSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Session not found: " + sessionId));
+        SecurityUtils.assertStudentOwnsResource(session.getStudentId());
 
         if (session.getStatus() != SessionStatus.ACTIVE) {
             throw new InvalidSessionStateException("Cannot complete session in status: " + session.getStatus());
@@ -299,6 +369,13 @@ public class VivaSessionService {
 
     @Transactional(readOnly = true)
     public List<VivaQuestionResponse> getQuestions(String sessionId) {
+        VivaSession session = sessionRepository.findBySessionId(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Session not found: " + sessionId));
+        SecurityUtils.assertStudentOwnsResource(session.getStudentId());
+        return getQuestionsInternal(sessionId);
+    }
+
+    private List<VivaQuestionResponse> getQuestionsInternal(String sessionId) {
         return questionRepository.findBySessionIdOrderByOrderNumberAsc(sessionId).stream()
                 .map(this::mapQuestion)
                 .toList();
@@ -316,12 +393,26 @@ public class VivaSessionService {
             String language,
             String referenceAnswer
     ) {
+        return submitAudioAnswer(sessionId, questionId, audio, language, referenceAnswer, null);
+    }
+
+    public VivaAnswerResponse submitAudioAnswer(
+            String sessionId,
+            String questionId,
+            MultipartFile audio,
+            String language,
+            String referenceAnswer,
+            Long durationMs
+    ) {
         byte[] audioBytes = validateAudioFile(audio);
         SubmitAnswerRequest request = new SubmitAnswerRequest();
         request.setQuestionId(questionId);
         request.setAudioBase64(Base64.getEncoder().encodeToString(audioBytes));
         request.setLanguage(language != null && !language.isBlank() ? language.trim() : "en");
         request.setReferenceAnswer(referenceAnswer);
+        if (durationMs != null && durationMs > 0) {
+            request.setDurationMs(durationMs);
+        }
         return submitAnswer(sessionId, request);
     }
 
@@ -336,6 +427,7 @@ public class VivaSessionService {
     public VivaAnswerResponse submitAnswer(String sessionId, SubmitAnswerRequest request) {
         VivaSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Session not found: " + sessionId));
+        SecurityUtils.assertStudentOwnsResource(session.getStudentId());
 
         if (session.getStatus() != SessionStatus.ACTIVE) {
             throw new InvalidSessionStateException("Answers can only be submitted during an ACTIVE session (current: " + session.getStatus() + ")");
@@ -419,6 +511,12 @@ public class VivaSessionService {
         if (effectiveReference != null && !effectiveReference.isBlank()) {
             evalPayload.put("referenceAnswer", effectiveReference);
         }
+        if (question.getEvaluationRubric() != null && !question.getEvaluationRubric().isBlank()) {
+            evalPayload.put("rubric", question.getEvaluationRubric());
+        }
+        if (question.getMaxMarks() != null && question.getMaxMarks() > 0) {
+            evalPayload.put("maxMarks", question.getMaxMarks());
+        }
 
         AIOrchestrationResult evalResult = aiOrchestrationService.orchestrateAIRequest(
                 sessionId,
@@ -501,12 +599,21 @@ public class VivaSessionService {
     public FollowUpQuestionResponse generateFollowUp(String sessionId, GenerateFollowUpRequest request) {
         VivaSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Session not found: " + sessionId));
+        SecurityUtils.assertStudentOwnsResource(session.getStudentId());
 
         if (session.getStatus() != SessionStatus.ACTIVE && session.getStatus() != SessionStatus.CREATED) {
             throw new InvalidSessionStateException("Follow-up questions cannot be generated for a " + session.getStatus() + " session");
         }
 
         List<VivaQuestion> existingQuestions = questionRepository.findBySessionIdOrderByOrderNumberAsc(sessionId);
+        long followUpCount = existingQuestions.stream()
+                .filter(q -> "FOLLOW_UP".equalsIgnoreCase(q.getQuestionType()))
+                .count();
+        if (session.getMaxFollowups() != null && followUpCount >= session.getMaxFollowups()) {
+            throw new IllegalArgumentException(
+                    "Configured follow-up limit reached (" + session.getMaxFollowups() + ") for session " + sessionId
+            );
+        }
         VivaQuestion anchorQuestion = null;
         if (request != null && request.getQuestionId() != null && !request.getQuestionId().isBlank()) {
             anchorQuestion = questionRepository.findByQuestionId(request.getQuestionId())
@@ -541,6 +648,24 @@ public class VivaSessionService {
         followupPayload.put("question", questionText);
         if (studentAnswer != null && !studentAnswer.isBlank()) {
             followupPayload.put("studentAnswer", studentAnswer);
+        }
+        if (anchorQuestion != null) {
+            if (anchorQuestion.getReferenceAnswer() != null && !anchorQuestion.getReferenceAnswer().isBlank()) {
+                followupPayload.put("referenceAnswer", anchorQuestion.getReferenceAnswer());
+            }
+            if (anchorQuestion.getEvaluationRubric() != null && !anchorQuestion.getEvaluationRubric().isBlank()) {
+                followupPayload.put("rubric", anchorQuestion.getEvaluationRubric());
+            }
+        }
+        List<String> previousFollowUps = existingQuestions.stream()
+                .filter(q -> "FOLLOW_UP".equalsIgnoreCase(q.getQuestionType()))
+                .map(VivaQuestion::getQuestionText)
+                .toList();
+        if (!previousFollowUps.isEmpty()) {
+            followupPayload.put("previousFollowUps", previousFollowUps);
+        }
+        if (session.getMaxFollowups() != null) {
+            followupPayload.put("maxFollowUps", session.getMaxFollowups());
         }
         followupPayload.put("topic", topic);
         followupPayload.put("orderNumber", nextOrder);
@@ -607,12 +732,39 @@ public class VivaSessionService {
 
     @Transactional(readOnly = true)
     public List<VivaAnswerResponse> getAnswers(String sessionId) {
+        VivaSession session = sessionRepository.findBySessionId(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Session not found: " + sessionId));
+        SecurityUtils.assertStudentOwnsResource(session.getStudentId());
         List<VivaQuestion> questions = questionRepository.findBySessionIdOrderByOrderNumberAsc(sessionId);
         List<String> questionIds = questions.stream().map(VivaQuestion::getQuestionId).toList();
         List<VivaAnswer> answers = answerRepository.findByQuestionIdIn(questionIds);
 
+        Map<String, Object> sessionCommMetrics = communicationMetricRepository.findBySessionId(sessionId)
+                .map(m -> {
+                    Map<String, Object> map = new HashMap<>();
+                    map.put("speakingDurationMs", m.getSpeakingDurationMs());
+                    map.put("wordCount", m.getWordCount());
+                    map.put("wordsPerMinute", m.getWordsPerMinute());
+                    map.put("fillerWordCount", m.getFillerWordCount());
+                    map.put("pauseCount", m.getPauseCount());
+                    return map;
+                })
+                .orElse(null);
+
+        List<String> evalRequestIds = aiRequestRepository.findBySessionIdAndWorkloadType(sessionId, WorkloadType.ANSWER_EVALUATION)
+                .stream()
+                .map(AIRequest::getRequestId)
+                .toList();
+        List<String> evalPaths = evalRequestIds.isEmpty()
+                ? List.of()
+                : routingDecisionRepository.findByRequestIdIn(evalRequestIds).stream()
+                        .map(rd -> rd.getSelectedPath() != null ? rd.getSelectedPath().name() : null)
+                        .filter(java.util.Objects::nonNull)
+                        .toList();
+
         List<VivaAnswerResponse> results = new ArrayList<>();
-        for (VivaAnswer ans : answers) {
+        for (int i = 0; i < answers.size(); i++) {
+            VivaAnswer ans = answers.get(i);
             VivaAnswerResponse resp = new VivaAnswerResponse(
                     ans.getAnswerId(),
                     ans.getQuestionId(),
@@ -625,13 +777,21 @@ public class VivaSessionService {
                 resp.setEvaluation(eval.getEvaluation());
                 resp.setFeedback(eval.getFeedback());
             });
+            if (i < evalPaths.size()) {
+                resp.setEvaluationRoutingPath(evalPaths.get(i));
+            } else if (!evalPaths.isEmpty()) {
+                resp.setEvaluationRoutingPath(evalPaths.get(evalPaths.size() - 1));
+            }
+            if (sessionCommMetrics != null) {
+                resp.setCommunicationMetrics(sessionCommMetrics);
+            }
             results.add(resp);
         }
         return results;
     }
 
     private VivaSessionResponse mapSession(VivaSession session, List<VivaQuestionResponse> questions) {
-        return new VivaSessionResponse(
+        VivaSessionResponse resp = new VivaSessionResponse(
                 session.getSessionId(),
                 session.getStudentId(),
                 session.getTopic(),
@@ -641,6 +801,11 @@ public class VivaSessionService {
                 session.getCreatedAt(),
                 questions
         );
+        resp.setTimeLimitMinutes(session.getTimeLimitMinutes());
+        resp.setMaxQuestions(session.getMaxQuestions());
+        resp.setMaxFollowups(session.getMaxFollowups());
+        resp.setProctoringRequired(session.isProctoringRequired());
+        return resp;
     }
 
     private VivaQuestionResponse mapQuestion(VivaQuestion question) {
@@ -652,7 +817,9 @@ public class VivaSessionService {
                 question.getQuestionType(),
                 question.getCreatedAt()
         );
-        resp.setReferenceAnswer(question.getReferenceAnswer());
+        if (!SecurityUtils.isStudentSession()) {
+            resp.setReferenceAnswer(question.getReferenceAnswer());
+        }
         return resp;
     }
 

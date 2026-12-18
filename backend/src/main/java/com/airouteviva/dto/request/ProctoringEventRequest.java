@@ -27,6 +27,10 @@ public class ProctoringEventRequest {
 
     private String fileType; // image/jpeg, image/png, video/mp4
 
+    private Boolean persistNormal = Boolean.TRUE;
+
+    private Boolean recordIncident = Boolean.TRUE;
+
     public ProctoringEventRequest() {
     }
 
@@ -107,5 +111,21 @@ public class ProctoringEventRequest {
 
     public void setFileType(String fileType) {
         this.fileType = fileType;
+    }
+
+    public Boolean getPersistNormal() {
+        return persistNormal;
+    }
+
+    public void setPersistNormal(Boolean persistNormal) {
+        this.persistNormal = persistNormal;
+    }
+
+    public Boolean getRecordIncident() {
+        return recordIncident;
+    }
+
+    public void setRecordIncident(Boolean recordIncident) {
+        this.recordIncident = recordIncident;
     }
 }

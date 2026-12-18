@@ -73,6 +73,11 @@ public class RoutingDashboardController {
             if (dec != null) {
                 r.setSelectedPath(dec.getSelectedPath());
                 r.setReasoning(dec.getReasoning());
+                r.setReasonCode(dec.getReasonCode());
+                r.setPrivacyRestricted(dec.isPrivacyRestricted());
+                r.setFallbackUsed(dec.isFallbackUsed());
+                r.setProviderOrModel(dec.getProviderOrModel());
+                r.setRoutingLatencyMs(dec.getRoutingLatencyMs());
                 r.setLatencyMs(dec.getLatencyMs());
                 r.setEstimatedCost(dec.getEstimatedCost());
                 r.setCacheHit(dec.getCacheHit());
@@ -104,5 +109,12 @@ public class RoutingDashboardController {
             @RequestParam(required = false) String workload
     ) {
         return ResponseEntity.ok(goRouterClient.getRoutingHistory(limit, workload));
+    }
+
+    @PostMapping("/cache/clear")
+    @Operation(summary = "Clear Go router LRU cache", description = "Clears cached routing results in the Go router")
+    public ResponseEntity<Map<String, String>> clearRouterCache() {
+        goRouterClient.clearCache();
+        return ResponseEntity.ok(Map.of("status", "CACHE_CLEARED"));
     }
 }

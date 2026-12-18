@@ -2,6 +2,7 @@ package feasibility
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/cache"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/config"
@@ -13,13 +14,14 @@ import (
 
 // EvaluationResult captures the outcome of feasibility filtering
 type EvaluationResult struct {
-	FeasiblePaths   map[config.ExecutionPathType]paths.ExecutionPathProfile `json:"feasiblePaths"`
-	InfeasiblePaths map[config.ExecutionPathType]string                    `json:"infeasiblePaths"`
-	CacheHit        bool                                                   `json:"cacheHit"`
-	CachedResult    interface{}                                            `json:"cachedResult,omitempty"`
+	FeasiblePaths     map[config.ExecutionPathType]paths.ExecutionPathProfile `json:"feasiblePaths"`
+	InfeasiblePaths   map[config.ExecutionPathType]string                    `json:"infeasiblePaths"`
+	PrivacyRestricted bool                                                   `json:"privacyRestricted"`
+	CacheHit          bool                                                   `json:"cacheHit"`
+	CachedResult      interface{}                                            `json:"cachedResult,omitempty"`
 }
 
-// Filter evaluates hardware and operational constraints to prune invalid paths
+// Filter evaluates privacy policy, hardware, and operational constraints before scoring
 type Filter struct {
 	cfg        *config.Config
 	registry   *paths.Registry
@@ -45,9 +47,11 @@ func NewFilter(
 	}
 }
 
-// Evaluate applies hard constraints against all candidate execution paths
+// Evaluate applies hard privacy rules and hardware constraints against all candidate execution paths
 func (f *Filter) Evaluate(
 	workloadType config.WorkloadType,
+	complexity config.ComplexityLevel,
+	priority config.PriorityLevel,
 	payload interface{},
 	resState resources.ResourceState,
 ) *EvaluationResult {
@@ -55,13 +59,25 @@ func (f *Filter) Evaluate(
 	infeasible := make(map[config.ExecutionPathType]string)
 
 	allPaths := f.registry.GetAllPaths()
+	privacyRestricted := workloadType != config.WorkloadQuestionGeneration
 
-	// 1. Check cache first
-	cacheKey := cache.GenerateKey(string(workloadType), payload)
+	requestedPath, cloudConfigured := extractQuestionGenHints(payload, f.cfg.CloudConfigured)
+
+	// 1. Check deterministic cache first (versioned key)
+	cacheKey := cache.GenerateKeyWithContext(f.cfg.ConfigVersion, string(workloadType), string(complexity), string(priority), payload)
 	cachedEntry, cacheHit := f.cache.Get(cacheKey)
 
 	for pathType, profile := range allPaths {
-		// Is path marked administrative available?
+		// Hard Privacy Policy: External cloud paths are strictly prohibited for ALL non-QUESTION_GENERATION workloads
+		if (pathType == config.PathCloudAPI || pathType == config.PathSimulatedCloud) && privacyRestricted {
+			infeasible[pathType] = fmt.Sprintf(
+				"Privacy policy: external cloud execution prohibited for %s (student/proctoring workload must execute locally)",
+				workloadType,
+			)
+			continue
+		}
+
+		// Is path administratively available?
 		if !profile.Available {
 			infeasible[pathType] = "Path administratively marked disabled"
 			continue
@@ -73,7 +89,7 @@ func (f *Filter) Evaluate(
 			continue
 		}
 
-		// CACHE specific check
+		// CACHE check
 		if pathType == config.PathCache {
 			if cacheHit {
 				feasible[pathType] = profile
@@ -83,8 +99,20 @@ func (f *Filter) Evaluate(
 			continue
 		}
 
-		// SIMULATED_CLOUD specific checks
-		if pathType == config.PathSimulatedCloud {
+		// CLOUD_API / SIMULATED_CLOUD checks (only reachable for QUESTION_GENERATION)
+		if pathType == config.PathCloudAPI || pathType == config.PathSimulatedCloud {
+			if requestedPath == "LOCAL_MODEL" {
+				infeasible[pathType] = "Teacher requested LOCAL_MODEL execution"
+				continue
+			}
+			if pathType == config.PathCloudAPI && !cloudConfigured {
+				infeasible[pathType] = "No approved free-tier cloud API key configured"
+				continue
+			}
+			if pathType == config.PathSimulatedCloud && requestedPath == "CLOUD_API" {
+				infeasible[pathType] = "Use CLOUD_API adapter for management question generation"
+				continue
+			}
 			if !f.networkMgr.IsAvailable() || resState.NetworkStatus == config.NetworkOffline {
 				infeasible[pathType] = "Network connectivity is offline"
 				continue
@@ -97,9 +125,29 @@ func (f *Filter) Evaluate(
 			continue
 		}
 
-		// HIGHER_CAPABILITY_LOCAL specific checks
+		// LOCAL_MODEL checks (dedicated Ollama path)
+		if pathType == config.PathLocalModel {
+			// For non-question-gen workloads, prefer dedicated CV/Speech/HigherCap adapters unless QUESTION_GENERATION
+			if workloadType != config.WorkloadQuestionGeneration && workloadType != config.WorkloadFollowUpGeneration {
+				infeasible[pathType] = fmt.Sprintf("Dedicated local execution adapters handle %s", workloadType)
+				continue
+			}
+			if resState.RAMAvailableMb < profile.MinRAMMb {
+				infeasible[pathType] = fmt.Sprintf("Available RAM (%d MB) is below minimum for local Ollama (%d MB)",
+					resState.RAMAvailableMb, profile.MinRAMMb)
+				continue
+			}
+			if resState.CPUUsage > profile.MaxCPUAllowedPct {
+				infeasible[pathType] = fmt.Sprintf("Host CPU usage (%.1f%%) exceeds threshold (%.1f%%)",
+					resState.CPUUsage, profile.MaxCPUAllowedPct)
+				continue
+			}
+			feasible[pathType] = profile
+			continue
+		}
+
+		// HIGHER_CAPABILITY_LOCAL checks
 		if pathType == config.PathHigherCapabilityLocal {
-			// Memory check: requires free memory and low/medium memory pressure
 			if resState.RAMPressure == resources.PressureHigh {
 				infeasible[pathType] = fmt.Sprintf("Host RAM pressure is HIGH (%.1f%% used, %d MB free < %d MB required)",
 					resState.RAMUsage, resState.RAMAvailableMb, profile.MinRAMMb)
@@ -110,13 +158,11 @@ func (f *Filter) Evaluate(
 					resState.RAMAvailableMb, profile.MinRAMMb)
 				continue
 			}
-			// CPU check: heavy model cannot run reliably when CPU is already saturated
 			if resState.CPUUsage > profile.MaxCPUAllowedPct || resState.CPUPressure == resources.PressureHigh {
 				infeasible[pathType] = fmt.Sprintf("Host CPU utilization is saturated (%.1f%% > %.1f%% allowed)",
 					resState.CPUUsage, profile.MaxCPUAllowedPct)
 				continue
 			}
-			// GPU check: if profile strictly demands GPU
 			if profile.RequiresGPU && !resState.GPUAvailable {
 				infeasible[pathType] = "GPU acceleration required but not present"
 				continue
@@ -125,7 +171,7 @@ func (f *Filter) Evaluate(
 			continue
 		}
 
-		// LIGHTWEIGHT_LOCAL specific checks
+		// LIGHTWEIGHT_LOCAL checks
 		if pathType == config.PathLightweightLocal {
 			if resState.RAMAvailableMb < profile.MinRAMMb {
 				infeasible[pathType] = fmt.Sprintf("Available RAM (%d MB) is below minimum requirement (%d MB)",
@@ -143,7 +189,6 @@ func (f *Filter) Evaluate(
 
 		// OFFLINE_FALLBACK
 		if pathType == config.PathOfflineFallback {
-			// Minimal requirements (runs even during severe resource squeeze)
 			if resState.RAMAvailableMb < profile.MinRAMMb {
 				infeasible[pathType] = "Host is completely out of memory"
 				continue
@@ -152,7 +197,6 @@ func (f *Filter) Evaluate(
 			continue
 		}
 
-		// Default fallback
 		feasible[pathType] = profile
 	}
 
@@ -162,11 +206,28 @@ func (f *Filter) Evaluate(
 	}
 
 	return &EvaluationResult{
-		FeasiblePaths:   feasible,
-		InfeasiblePaths: infeasible,
-		CacheHit:        cacheHit,
-		CachedResult:    cachedResult,
+		FeasiblePaths:     feasible,
+		InfeasiblePaths:   infeasible,
+		PrivacyRestricted: privacyRestricted,
+		CacheHit:          cacheHit,
+		CachedResult:      cachedResult,
 	}
+}
+
+func extractQuestionGenHints(payload interface{}, defaultCloudConfigured bool) (string, bool) {
+	requestedPath := ""
+	cloudConfigured := defaultCloudConfigured
+	if m, ok := payload.(map[string]interface{}); ok {
+		if rp, exists := m["requestedPath"]; exists && rp != nil {
+			requestedPath = strings.ToUpper(strings.TrimSpace(fmt.Sprintf("%v", rp)))
+		}
+		if cc, exists := m["cloudConfigured"]; exists {
+			if b, isBool := cc.(bool); isBool {
+				cloudConfigured = b
+			}
+		}
+	}
+	return requestedPath, cloudConfigured
 }
 
 func supportsWorkload(list []config.WorkloadType, target config.WorkloadType) bool {

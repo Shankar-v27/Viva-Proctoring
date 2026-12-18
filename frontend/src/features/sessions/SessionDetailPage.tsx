@@ -54,7 +54,7 @@ export const SessionDetailPage: React.FC = () => {
 
   const deleteMut = useDeleteSession(() => {
     setDeleteConfirmOpen(false);
-    navigate('/sessions');
+    navigate('/management/sessions');
   });
 
   useEffect(() => {
@@ -190,7 +190,7 @@ export const SessionDetailPage: React.FC = () => {
           {session.status === 'ACTIVE' && (
             <>
               <Link
-                to={`/exam/${session.sessionId}`}
+                to={`/student/viva/${session.sessionId}`}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white px-3.5 py-2 text-xs font-medium"
               >
                 <Video className="w-3.5 h-3.5" />
@@ -210,7 +210,7 @@ export const SessionDetailPage: React.FC = () => {
           {session.status === 'COMPLETED' && (
             <button
               type="button"
-              onClick={() => navigate(`/reports/${session.sessionId}`)}
+              onClick={() => navigate(`/management/reports/${session.sessionId}`)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white px-3.5 py-2 text-xs font-medium"
             >
               <FileBarChart2 className="w-3.5 h-3.5" />

@@ -9,4 +9,7 @@ public interface PythonAIClient {
     AnswerEvaluationResponse evaluateAnswer(String endpointUrl, AnswerEvaluationRequest request);
     Map<String, Object> analyzeCommunication(String endpointUrl, Map<String, Object> request);
     Map<String, Object> generateFollowUp(String endpointUrl, Map<String, Object> request);
+    Map<String, Object> extractPdf(String endpointUrl, byte[] pdfBytes, String filename);
+    Map<String, Object> generateQuestionsLocal(String endpointUrl, Map<String, Object> request);
+    Map<String, Object> getOllamaStatus(String endpointUrl);
 }

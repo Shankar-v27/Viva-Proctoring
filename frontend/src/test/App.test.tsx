@@ -5,12 +5,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MotionConfig } from 'framer-motion';
 import { ToastProvider } from '@/hooks/useToast';
 import { ThemeProvider } from '@/hooks/useTheme';
+import { AuthProvider } from '@/lib/auth/AuthContext';
+import { AUTH_TOKEN_STORAGE_KEY, AUTH_USER_STORAGE_KEY } from '@/lib/api/client';
 import { PathBadge } from '@/components/routing/PathBadge';
 import { DashboardPage } from '@/features/dashboard/DashboardPage';
 import { LiveExamPage } from '@/features/examination/LiveExamPage';
 import { RoutingPage } from '@/features/routing/RoutingPage';
-import { AppShell } from '@/layouts/AppShell';
+import { ManagementShell } from '@/layouts/ManagementShell';
 import { SessionsPage } from '@/features/sessions/SessionsPage';
+import { AppRoutes } from '@/routes/AppRoutes';
 import * as endpoints from '@/lib/api/endpoints';
 import * as wsProvider from '@/lib/websocket/VivaSocketProvider';
 import { extractErrorMessage } from '@/lib/api/client';
@@ -51,12 +54,41 @@ function renderWithProviders(ui: React.ReactNode, initialPath = '/') {
       <ThemeProvider>
         <QueryClientProvider client={qc}>
           <ToastProvider>
-            <MemoryRouter initialEntries={[initialPath]}>{ui}</MemoryRouter>
+            <AuthProvider>
+              <MemoryRouter initialEntries={[initialPath]}>{ui}</MemoryRouter>
+            </AuthProvider>
           </ToastProvider>
         </QueryClientProvider>
       </ThemeProvider>
     </MotionConfig>
   );
+}
+
+function seedManagementAuth() {
+  const user = {
+    userId: 'USR-TEACHER-01',
+    username: 'teacher',
+    fullName: 'Faculty Examiner',
+    role: 'TEACHER' as const,
+    active: true,
+  };
+  window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'test-jwt');
+  window.localStorage.setItem(AUTH_USER_STORAGE_KEY, JSON.stringify(user));
+  vi.spyOn(endpoints, 'getCurrentUser').mockResolvedValue(user);
+}
+
+function seedStudentAuth() {
+  const user = {
+    userId: 'USR-STU-101',
+    username: 'STU-101',
+    fullName: 'Aarav Sharma',
+    role: 'STUDENT' as const,
+    studentId: 'STU-101',
+    active: true,
+  };
+  window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'test-student-jwt');
+  window.localStorage.setItem(AUTH_USER_STORAGE_KEY, JSON.stringify(user));
+  vi.spyOn(endpoints, 'getCurrentUser').mockResolvedValue(user);
 }
 
 describe('AI-ROUTE VIVA Frontend Suite', () => {
@@ -103,9 +135,11 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
     expect(parsed.message).toBe('ONNX model unavailable');
   });
 
-  it('renders AppShell sidebar navigation and routes between views cleanly', async () => {
+  it('renders ManagementShell sidebar navigation and routes between views cleanly', async () => {
+    seedManagementAuth();
     vi.spyOn(endpoints, 'checkSpringBootHealth').mockResolvedValue(true);
     vi.spyOn(endpoints, 'getStudents').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'getAllSessions').mockResolvedValue([]);
     vi.spyOn(endpoints, 'getCurrentResources').mockResolvedValue({
       cpuUsage: 18,
       ramUsage: 42,
@@ -133,24 +167,44 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
 
     renderWithProviders(
       <Routes>
-        <Route element={<AppShell />}>
-          <Route path="/" element={<DashboardPage />} />
-          <Route path="/sessions" element={<SessionsPage />} />
+        <Route path="/management" element={<ManagementShell />}>
+          <Route path="dashboard" element={<DashboardPage />} />
+          <Route path="sessions" element={<SessionsPage />} />
         </Route>
       </Routes>,
-      '/'
+      '/management/dashboard'
     );
 
-    expect(screen.getByText('Infrastructure Command Center')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('Infrastructure Command Center')).toBeInTheDocument();
+    });
     fireEvent.click(screen.getByText('Viva Sessions'));
     await waitFor(() => {
       expect(screen.getByText('New Session')).toBeInTheDocument();
     });
   });
 
+  it('redirects unauthenticated management access to management login and prevents student access to management portal', async () => {
+    renderWithProviders(<AppRoutes />, '/management/dashboard');
+    await waitFor(() => {
+      expect(screen.getByText('Management Portal Login')).toBeInTheDocument();
+    });
+
+    window.localStorage.clear();
+    seedStudentAuth();
+    vi.spyOn(endpoints, 'getMySessions').mockResolvedValue([]);
+
+    renderWithProviders(<AppRoutes />, '/management/students');
+    await waitFor(() => {
+      expect(screen.getByText(/Welcome, Aarav Sharma/i)).toBeInTheDocument();
+    });
+  });
+
   it('displays honest unavailable state on Dashboard when Spring Boot is offline', async () => {
+    seedManagementAuth();
     vi.spyOn(endpoints, 'checkSpringBootHealth').mockResolvedValue(false);
     vi.spyOn(endpoints, 'getStudents').mockRejectedValue(new Error('Network Error'));
+    vi.spyOn(endpoints, 'getAllSessions').mockRejectedValue(new Error('Network Error'));
     vi.spyOn(endpoints, 'getCurrentResources').mockRejectedValue(new Error('Go offline'));
     vi.spyOn(endpoints, 'getLiveRoutingMetrics').mockRejectedValue(new Error('Go offline'));
     vi.spyOn(endpoints, 'fetchPythonInfo').mockResolvedValue(null);
@@ -270,14 +324,15 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
     });
   });
 
-  it('confirms and deletes a viva session and removes it from localStorage registry', async () => {
+  it('confirms and deletes a viva session and removes it from registry', async () => {
+    seedManagementAuth();
     window.localStorage.setItem('airoute_viva_known_sessions_v1', JSON.stringify(['SES-DEL-UI-1']));
 
-    vi.spyOn(endpoints, 'getSession').mockResolvedValue({
+    const delSession = {
       sessionId: 'SES-DEL-UI-1',
       studentId: 'STU-DEL-UI',
       topic: 'Computer Networks',
-      status: 'CREATED',
+      status: 'CREATED' as const,
       startedAt: null,
       endedAt: null,
       createdAt: new Date().toISOString(),
@@ -291,7 +346,9 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
           createdAt: new Date().toISOString(),
         },
       ],
-    });
+    };
+    vi.spyOn(endpoints, 'getAllSessions').mockResolvedValue([delSession]);
+    vi.spyOn(endpoints, 'getSession').mockResolvedValue(delSession);
     const deleteSpy = vi.spyOn(endpoints, 'deleteSession').mockResolvedValue(undefined);
 
     renderWithProviders(<SessionsPage />);

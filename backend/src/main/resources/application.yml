@@ -17,7 +17,7 @@ spring:
       initialization-fail-timeout: 5000
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
     open-in-view: false
     show-sql: false
     properties:
@@ -25,8 +25,23 @@ spring:
         format_sql: true
         jdbc:
           batch_size: 25
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
 
 app:
+  security:
+    jwt:
+      secret: ${JWT_SECRET:ai-route-viva-local-dev-jwt-secret-key-change-in-production-32bytes}
+      expiration-ms: ${JWT_EXPIRATION_MS:28800000}
+    seed:
+      enabled: ${AUTH_SEED_ENABLED:true}
+      admin-password: ${ADMIN_SEED_PASSWORD:Admin@123}
+      teacher-password: ${TEACHER_SEED_PASSWORD:Teacher@123}
+      student-default-password: ${STUDENT_DEFAULT_PASSWORD:Student@123}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000}
   go-router:
     url: ${GO_ROUTER_URL:http://localhost:8082}
     connect-timeout-ms: 5000
@@ -37,9 +52,17 @@ app:
     evaluation-url: ${AI_EVALUATION_URL:http://localhost:8001/answer}
     communication-url: ${AI_COMMUNICATION_URL:http://localhost:8001/communication}
     followup-url: ${AI_FOLLOWUP_URL:http://localhost:8001/followup}
+    documents-url: ${AI_DOCUMENTS_URL:http://localhost:8001/documents}
+    questions-url: ${AI_QUESTIONS_URL:http://localhost:8001/questions}
     stub-enabled: ${PYTHON_STUB_ENABLED:false}
     connect-timeout-ms: ${AI_CONNECT_TIMEOUT_MS:5000}
     read-timeout-ms: ${AI_READ_TIMEOUT_MS:60000}
+  cloud-llm:
+    provider: ${CLOUD_LLM_PROVIDER:auto}
+    gemini-api-key: ${GEMINI_API_KEY:}
+    gemini-model: ${GEMINI_MODEL:gemini-2.0-flash}
+    groq-api-key: ${GROQ_API_KEY:}
+    groq-model: ${GROQ_MODEL:llama-3.1-8b-instant}
   evidence:
     storage-path: ${EVIDENCE_STORAGE_PATH:./data/evidence}
 

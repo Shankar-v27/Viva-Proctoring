@@ -5,7 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2, UserPlus, X } from 'lucide-react';
-import { createSession, createStudent, getStudents } from '@/lib/api/endpoints';
+import { createSession, createStudent, getStudents, listQuestionBankItems } from '@/lib/api/endpoints';
 import { registerKnownSessionId } from '@/lib/sessionRegistry';
 import { useToast } from '@/hooks/useToast';
 import { extractErrorMessage } from '@/lib/api/client';
@@ -14,6 +14,8 @@ const sessionSchema = z.object({
   studentId: z.string().min(2, 'Select or enter a student ID'),
   newStudentName: z.string().optional(),
   topic: z.string().min(3, 'Examination topic is required'),
+  timeLimitMinutes: z.coerce.number().min(5).max(180).optional(),
+  maxFollowups: z.coerce.number().min(0).max(5).optional(),
   questions: z
     .array(
       z.object({
@@ -22,7 +24,7 @@ const sessionSchema = z.object({
         referenceAnswer: z.string().optional(),
       })
     )
-    .min(1, 'Include at least one question'),
+    .default([]),
 });
 
 type FormValues = z.infer<typeof sessionSchema>;
@@ -37,12 +39,20 @@ export const CreateSessionModal: React.FC<{
 
   const studentsQuery = useQuery({
     queryKey: ['students'],
-    queryFn: getStudents,
+    queryFn: () => getStudents(),
+    enabled: open,
+    retry: false,
+  });
+
+  const approvedBankQuery = useQuery({
+    queryKey: ['question-bank', 'approved'],
+    queryFn: () => listQuestionBankItems({ status: 'APPROVED' }),
     enabled: open,
     retry: false,
   });
 
   const [registerInline, setRegisterInline] = React.useState(false);
+  const [selectedBankIds, setSelectedBankIds] = React.useState<string[]>([]);
 
   const {
     register,
@@ -56,6 +66,8 @@ export const CreateSessionModal: React.FC<{
       studentId: '',
       newStudentName: '',
       topic: 'Operating Systems',
+      timeLimitMinutes: 30,
+      maxFollowups: 2,
       questions: [
         {
           questionText: 'Explain how virtual memory and page tables translate virtual addresses.',
@@ -81,9 +93,16 @@ export const CreateSessionModal: React.FC<{
         });
       }
 
+      if (values.questions.length === 0 && selectedBankIds.length === 0) {
+        throw new Error('Select at least one Approved Question Bank item or add a custom question');
+      }
+
       const session = await createSession({
         studentId: values.studentId.trim(),
         topic: values.topic.trim(),
+        timeLimitMinutes: values.timeLimitMinutes,
+        maxFollowups: values.maxFollowups,
+        questionBankIds: selectedBankIds.length > 0 ? selectedBankIds : undefined,
         questions: values.questions.map((q, idx) => ({
           questionText: q.questionText.trim(),
           orderNumber: idx + 1,
@@ -200,6 +219,65 @@ export const CreateSessionModal: React.FC<{
                 />
                 {errors.topic && <p className="text-[11px] text-rose-400 mt-1">{errors.topic.message}</p>}
               </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-muted mb-1">Time Limit (minutes)</label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={180}
+                    {...register('timeLimitMinutes')}
+                    className="w-full rounded-lg border border-border bg-elevated px-3 py-2 text-xs text-ink"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-muted mb-1">Max Follow-ups per Session</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={5}
+                    {...register('maxFollowups')}
+                    className="w-full rounded-lg border border-border bg-elevated px-3 py-2 text-xs text-ink"
+                  />
+                </div>
+              </div>
+
+              {(approvedBankQuery.data ?? []).length > 0 && (
+                <div className="space-y-2 rounded-xl border border-border bg-elevated/50 p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-ink">
+                      Approved Question Bank ({selectedBankIds.length} selected)
+                    </span>
+                  </div>
+                  <div className="max-h-36 overflow-y-auto space-y-1.5">
+                    {(approvedBankQuery.data ?? []).map((q) => {
+                      const checked = selectedBankIds.includes(q.questionId);
+                      return (
+                        <label
+                          key={q.questionId}
+                          className="flex items-start gap-2 rounded-lg border border-border/70 bg-surface px-2.5 py-1.5 text-[11px] cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setSelectedBankIds((prev) =>
+                                checked ? prev.filter((id) => id !== q.questionId) : [...prev, q.questionId]
+                              )
+                            }
+                            className="mt-0.5"
+                          />
+                          <span className="text-ink">
+                            <span className="font-mono text-cyan-300 mr-1">{q.questionId}</span>
+                            {q.questionText}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-3">
                 <div className="flex items-center justify-between">

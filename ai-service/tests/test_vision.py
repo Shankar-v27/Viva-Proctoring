@@ -111,8 +111,24 @@ def test_identity_verification_with_enrolled_reference(client, tmp_path, monkeyp
     data = resp.json()
     assert data["verified"] is True
     assert data["confidence"] >= settings.identity_similarity_threshold
-    assert data["method"] == "local_face_comparison"
+    assert data["method"] in {"sface_onnx_cosine", "local_face_comparison"}
     assert data["status"] == "VERIFIED"
+
+
+def test_identity_verification_rejects_multiple_faces_in_reference(client):
+    resp = client.post(
+        "/vision/analyze",
+        json={
+            "workloadType": "IDENTITY_VERIFICATION",
+            "imageBase64": _b64("single_face.jpg"),
+            "referenceImageBase64": _b64("multiple_faces.jpg"),
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["verified"] is False
+    assert data["status"] == "UNVERIFIED_INVALID_REFERENCE"
+    assert data["reason"] == "MULTIPLE_FACES_IN_REFERENCE"
 
 
 def test_object_detection_missing_model_returns_503(client, tmp_path, monkeypatch):

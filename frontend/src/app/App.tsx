@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MotionConfig } from 'framer-motion';
 import { ThemeProvider } from '@/hooks/useTheme';
 import { ToastProvider } from '@/hooks/useToast';
+import { AuthProvider } from '@/lib/auth/AuthContext';
 import { VivaSocketProvider } from '@/lib/websocket/VivaSocketProvider';
 import { AppRoutes } from '@/routes/AppRoutes';
 
@@ -21,11 +22,13 @@ export const App: React.FC = () => (
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
-          <VivaSocketProvider>
-            <BrowserRouter>
-              <AppRoutes />
-            </BrowserRouter>
-          </VivaSocketProvider>
+          <AuthProvider>
+            <VivaSocketProvider>
+              <BrowserRouter>
+                <AppRoutes />
+              </BrowserRouter>
+            </VivaSocketProvider>
+          </AuthProvider>
         </ToastProvider>
       </QueryClientProvider>
     </ThemeProvider>

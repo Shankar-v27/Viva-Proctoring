@@ -30,7 +30,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { getLiveRoutingHistory } from '@/lib/api/endpoints';
+import { getLiveRoutingHistory, getQuestionBankAIStatus } from '@/lib/api/endpoints';
 import { useInfraHealth } from '@/hooks/useInfraHealth';
 import { useKnownSessions } from '@/hooks/useKnownSessions';
 import { useVivaSocket } from '@/lib/websocket/VivaSocketProvider';
@@ -57,6 +57,8 @@ interface ResourceSample {
 const PATH_COLORS: Record<ExecutionPath, string> = {
   HIGHER_CAPABILITY_LOCAL: '#8b5cf6',
   LIGHTWEIGHT_LOCAL: '#06b6d4',
+  LOCAL_MODEL: '#a855f7',
+  CLOUD_API: '#0ea5e9',
   SIMULATED_CLOUD: '#3b82f6',
   CACHE: '#10b981',
   OFFLINE_FALLBACK: '#f59e0b',
@@ -72,6 +74,13 @@ export const DashboardPage: React.FC = () => {
     queryKey: ['routing', 'live', 'history', 50],
     queryFn: () => getLiveRoutingHistory(50),
     refetchInterval: 6000,
+    retry: false,
+  });
+
+  const aiStatusQuery = useQuery({
+    queryKey: ['question-bank', 'ai-status'],
+    queryFn: getQuestionBankAIStatus,
+    refetchInterval: 15000,
     retry: false,
   });
 
@@ -117,6 +126,8 @@ export const DashboardPage: React.FC = () => {
     const counts: Record<ExecutionPath, number> = {
       HIGHER_CAPABILITY_LOCAL: 0,
       LIGHTWEIGHT_LOCAL: 0,
+      LOCAL_MODEL: 0,
+      CLOUD_API: 0,
       CACHE: 0,
       SIMULATED_CLOUD: 0,
       OFFLINE_FALLBACK: 0,
@@ -134,6 +145,10 @@ export const DashboardPage: React.FC = () => {
           ? 'High Local'
           : path === 'LIGHTWEIGHT_LOCAL'
           ? 'Light Local'
+          : path === 'LOCAL_MODEL'
+          ? 'Ollama'
+          : path === 'CLOUD_API'
+          ? 'Cloud API'
           : path === 'SIMULATED_CLOUD'
           ? 'Sim Cloud'
           : path === 'OFFLINE_FALLBACK'
@@ -196,11 +211,11 @@ export const DashboardPage: React.FC = () => {
       accent: 'text-violet-300',
     },
     {
-      label: 'Routing Success Rate',
+      label: 'Execution Success Rate',
       value: routingSuccessRate,
       decimals: 1,
       suffix: '%',
-      hint: metrics ? `${metrics.failedRequests} failed requests` : 'Go Router offline',
+      hint: metrics ? `${metrics.failedRequests} failed (${metrics.cacheHits} cache hits)` : 'Go Router offline',
       icon: Sparkles,
       accent: 'text-emerald-300',
     },
@@ -225,14 +240,14 @@ export const DashboardPage: React.FC = () => {
         </div>
         <div className="flex items-center gap-2">
           <Link
-            to="/sessions"
+            to="/management/sessions"
             className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white px-3.5 py-2 text-xs font-medium transition-colors"
           >
             New Viva Session
             <ArrowUpRight className="w-3.5 h-3.5" />
           </Link>
           <Link
-            to="/routing"
+            to="/management/routing"
             className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface hover:bg-elevated px-3.5 py-2 text-xs font-medium text-ink transition-colors"
           >
             <GitBranch className="w-3.5 h-3.5 text-cyan-300" />
@@ -288,7 +303,7 @@ export const DashboardPage: React.FC = () => {
             title="AI Infrastructure Health"
             subtitle="Live probe status without fabricated indicators"
             action={
-              <Link to="/settings" className="text-xs text-cyan-300 hover:underline">
+              <Link to="/management/settings" className="text-xs text-cyan-300 hover:underline">
                 Details
               </Link>
             }
@@ -317,6 +332,28 @@ export const DashboardPage: React.FC = () => {
                 ok: health.pythonAiUp,
                 statusText: health.pythonAiUp ? 'INFERENCE READY' : 'UNAVAILABLE',
                 icon: Cpu,
+              },
+              {
+                name: 'Local Ollama LLM Server',
+                sub: aiStatusQuery.data
+                  ? aiStatusQuery.data.ollama.available
+                    ? `Active · ${(aiStatusQuery.data.ollama.installedModels ?? []).slice(0, 2).join(', ') || aiStatusQuery.data.ollama.selectedModel || 'local'}`
+                    : aiStatusQuery.data.ollama.error || 'Ollama offline'
+                  : 'Checking localhost:11434...',
+                ok: Boolean(aiStatusQuery.data?.ollama.available),
+                statusText: aiStatusQuery.data?.ollama.available ? 'OLLAMA READY' : 'UNAVAILABLE',
+                icon: Sparkles,
+              },
+              {
+                name: 'Cloud Question-Gen API (Management Only)',
+                sub: aiStatusQuery.data
+                  ? aiStatusQuery.data.cloud.configured
+                    ? `${aiStatusQuery.data.cloud.provider || 'Approved Free-Tier'} configured`
+                    : aiStatusQuery.data.cloud.reason || 'Disabled or unconfigured'
+                  : 'Checking policy...',
+                ok: Boolean(aiStatusQuery.data?.cloud.configured),
+                statusText: aiStatusQuery.data?.cloud.configured ? 'QGEN PERMITTED' : 'UNAVAILABLE',
+                icon: Network,
               },
               {
                 name: 'Database Persistence (PostgreSQL / JPA)',
@@ -458,7 +495,7 @@ export const DashboardPage: React.FC = () => {
             title="Routing Intelligence Distribution"
             subtitle="Decisions returned by Go Router (/api/routing/live/history)"
             action={
-              <Link to="/routing" className="text-xs text-violet-300 hover:underline">
+              <Link to="/management/routing" className="text-xs text-violet-300 hover:underline">
                 Inspect Flow
               </Link>
             }
@@ -538,7 +575,7 @@ export const DashboardPage: React.FC = () => {
                       <Badge variant="cyan">{ev.eventType}</Badge>
                       {ev.sessionId && (
                         <Link
-                          to={`/sessions/${ev.sessionId}`}
+                          to={`/management/sessions/${ev.sessionId}`}
                           className="font-mono text-[11px] text-violet-300 hover:underline truncate"
                         >
                           {ev.sessionId}

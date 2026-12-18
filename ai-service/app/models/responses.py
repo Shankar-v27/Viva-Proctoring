@@ -85,6 +85,12 @@ class AnswerEvaluationResponse(BaseModel):
     scoreBand: Literal["HIGH", "MEDIUM", "LOW"]
     keyConceptCoverage: List[str] = Field(default_factory=list)
     missingConcepts: List[str] = Field(default_factory=list)
+    correctConcepts: List[str] = Field(default_factory=list)
+    incorrectConcepts: List[str] = Field(default_factory=list)
+    marksAwarded: Optional[float] = None
+    maxMarks: Optional[float] = None
+    explanation: Optional[str] = None
+    evaluationSource: Optional[str] = None
     referenceUsed: Literal["REFERENCE_ANSWER", "QUESTION_CONTEXT"]
     disclaimer: str
 

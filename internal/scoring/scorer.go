@@ -89,12 +89,15 @@ func (s *Scorer) ScorePaths(
 }
 
 func (s *Scorer) computeDynamicWeights(priority config.PriorityLevel, complexity config.ComplexityLevel) config.ScoringWeights {
-	w := config.ScoringWeights{
-		WeightResource:   0.25,
-		WeightLatency:    0.25,
-		WeightCost:       0.15,
-		WeightCapability: 0.25,
-		WeightPriority:   0.10,
+	w := s.cfg.Weights
+	if w.WeightResource == 0 && w.WeightLatency == 0 && w.WeightCapability == 0 {
+		w = config.ScoringWeights{
+			WeightResource:   0.25,
+			WeightLatency:    0.30,
+			WeightCost:       0.15,
+			WeightCapability: 0.20,
+			WeightPriority:   0.10,
+		}
 	}
 
 	if complexity == config.ComplexityHigh {
@@ -143,6 +146,18 @@ func (s *Scorer) calculateResourceScore(
 		}
 		return 30.0
 
+	case config.PathLocalModel:
+		if resState.RAMPressure == resources.PressureLow && resState.CPUPressure == resources.PressureLow {
+			return 92.0
+		}
+		if resState.RAMPressure == resources.PressureMedium {
+			return 75.0
+		}
+		return 55.0
+
+	case config.PathCloudAPI:
+		return 95.0
+
 	case config.PathLightweightLocal:
 		// Highly resilient under memory strain
 		if resState.RAMPressure == resources.PressureHigh {
@@ -176,9 +191,11 @@ func (s *Scorer) calculateLatencyScore(
 		return 88.0 // ~85ms
 	case config.PathHigherCapabilityLocal:
 		return 78.0 // ~320ms (well within viva latency budgets)
-	case config.PathSimulatedCloud:
+	case config.PathLocalModel:
+		return 80.0
+	case config.PathCloudAPI, config.PathSimulatedCloud:
 		if resState.NetworkStatus == config.NetworkGood {
-			return 68.0
+			return 86.0
 		} else if resState.NetworkStatus == config.NetworkDegraded {
 			return 40.0
 		}
@@ -251,6 +268,12 @@ func (s *Scorer) calculatePriorityFitScore(
 		if pathType == config.PathHigherCapabilityLocal {
 			return 90.0
 		}
+		if pathType == config.PathLocalModel {
+			return 88.0
+		}
+		if pathType == config.PathCloudAPI {
+			return 92.0
+		}
 		if pathType == config.PathSimulatedCloud {
 			return 60.0
 		}
@@ -259,6 +282,12 @@ func (s *Scorer) calculatePriorityFitScore(
 	case config.PriorityLow:
 		if pathType == config.PathLightweightLocal {
 			return 85.0
+		}
+		if pathType == config.PathLocalModel {
+			return 86.0
+		}
+		if pathType == config.PathCloudAPI {
+			return 88.0
 		}
 		if pathType == config.PathSimulatedCloud {
 			return 80.0

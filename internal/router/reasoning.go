@@ -2,6 +2,7 @@ package router
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/config"
@@ -9,71 +10,172 @@ import (
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/scoring"
 )
 
-// GenerateReasoning produces human-readable explanation for a routing decision
+// ResolveReasonCode produces a machine-readable audit code for a routing decision
+func ResolveReasonCode(
+	selectedPath config.ExecutionPathType,
+	workloadType config.WorkloadType,
+	privacyRestricted bool,
+	infeasiblePaths map[config.ExecutionPathType]string,
+	cacheHit bool,
+) string {
+	if selectedPath == config.PathCache || cacheHit {
+		return "CACHE_HIT"
+	}
+	if selectedPath == config.PathCloudAPI {
+		return "CLOUD_ALLOWED_QGEN"
+	}
+	if selectedPath == config.PathOfflineFallback {
+		return "OFFLINE_FALLBACK_ACTIVE"
+	}
+	if workloadType == config.WorkloadQuestionGeneration && selectedPath == config.PathLocalModel {
+		if reason, blocked := infeasiblePaths[config.PathCloudAPI]; blocked {
+			low := strings.ToLower(reason)
+			switch {
+			case strings.Contains(low, "quota"):
+				return "CLOUD_QUOTA_EXHAUSTED"
+			case strings.Contains(low, "offline"):
+				return "NETWORK_OFFLINE"
+			case strings.Contains(low, "configured"):
+				return "CLOUD_UNCONFIGURED"
+			case strings.Contains(low, "requested local_model"):
+				return "LOCAL_MODEL_REQUESTED"
+			}
+		}
+		return "LOCAL_MODEL_SELECTED"
+	}
+	if privacyRestricted {
+		return "PRIVACY_POLICY_LOCAL_ONLY"
+	}
+	if _, heavyRejected := infeasiblePaths[config.PathHigherCapabilityLocal]; heavyRejected &&
+		selectedPath == config.PathLightweightLocal {
+		return "RESOURCE_PRESSURE_ADAPTATION"
+	}
+	return "LOCAL_OPTIMAL_SCORE"
+}
+
+// ResolveProviderOrModel returns the expected local or cloud runtime label for a workload/path pair
+func ResolveProviderOrModel(selectedPath config.ExecutionPathType, workloadType config.WorkloadType) string {
+	if selectedPath == config.PathCache {
+		return "in-memory-lru-cache"
+	}
+	if selectedPath == config.PathCloudAPI {
+		return "approved-free-tier-cloud-llm"
+	}
+	if selectedPath == config.PathOfflineFallback {
+		return "deterministic-local-fallback"
+	}
+	switch workloadType {
+	case config.WorkloadFaceDetection, config.WorkloadMultipleFaceDetection, config.WorkloadStudentAbsenceDetection:
+		return "opencv-yunet"
+	case config.WorkloadIdentityVerification:
+		return "opencv-sface"
+	case config.WorkloadObjectDetection:
+		return "yolox-nano-onnx"
+	case config.WorkloadSpeechToText:
+		return "faster-whisper"
+	case config.WorkloadCommunicationAnalysis:
+		return "lexical-fluency-metrics-v1"
+	case config.WorkloadQuestionGeneration, config.WorkloadFollowUpGeneration:
+		return "ollama-local"
+	case config.WorkloadAnswerEvaluation:
+		return "sentence-transformers-and-ollama-local"
+	default:
+		return "local-python-ai"
+	}
+}
+
+// GenerateReasoning produces human-readable, auditable explanation for a routing decision
 func GenerateReasoning(
 	selectedPath config.ExecutionPathType,
 	workloadType config.WorkloadType,
 	complexity config.ComplexityLevel,
 	priority config.PriorityLevel,
 	resState resources.ResourceState,
+	baseLatencyMs float64,
 	scores map[config.ExecutionPathType]scoring.ScoreBreakdown,
 	infeasiblePaths map[config.ExecutionPathType]string,
 	cacheHit bool,
+	privacyRestricted bool,
 ) string {
-	// Scenario: Cache Hit
 	if selectedPath == config.PathCache || cacheHit {
 		return fmt.Sprintf(
-			"Selected CACHE because an identical valid evaluation for workload %s is already available in memory, eliminating redundant compute and delivering immediate response.",
+			"Selected CACHE because an identical evaluation for workload %s is cached in memory, eliminating redundant compute.",
 			workloadType,
 		)
 	}
 
 	var parts []string
 
-	// Main selection justification
 	switch selectedPath {
-	case config.PathHigherCapabilityLocal:
+	case config.PathCloudAPI:
 		parts = append(parts, fmt.Sprintf(
-			"Selected HIGHER_CAPABILITY_LOCAL because host resources are healthy (RAM: %.1f%% used, %d MB available; CPU: %.1f%%), satisfying the %s complexity demand of %s with high-fidelity local inference",
-			resState.RAMUsage, resState.RAMAvailableMb, resState.CPUUsage, complexity, workloadType,
+			"Selected CLOUD_API because %s is an eligible management-side question-generation request, cloud provider is configured, network is %s, and free-tier quota is available",
+			workloadType, resState.NetworkStatus,
 		))
 
-	case config.PathLightweightLocal:
-		// Check why lightweight was preferred
-		if reason, eliminated := infeasiblePaths[config.PathHigherCapabilityLocal]; eliminated {
+	case config.PathLocalModel:
+		if reason, rejected := infeasiblePaths[config.PathCloudAPI]; rejected {
 			parts = append(parts, fmt.Sprintf(
-				"Selected LIGHTWEIGHT_LOCAL because HIGHER_CAPABILITY_LOCAL was disqualified (%s) and %s priority demands deterministic local execution under available memory (%d MB)",
-				reason, priority, resState.RAMAvailableMb,
+				"Selected LOCAL_MODEL (Ollama) because %s (RAM: %.1f%% used, %d MB free)",
+				reason, resState.RAMUsage, resState.RAMAvailableMb,
 			))
 		} else {
 			parts = append(parts, fmt.Sprintf(
-				"Selected LIGHTWEIGHT_LOCAL to maximize throughput and minimize latency (%.1fms base) for %s workload under current system load (CPU: %.1f%%)",
-				scores[selectedPath].LatencyScore, workloadType, resState.CPUUsage,
+				"Selected LOCAL_MODEL (Ollama) for %s workload under local privacy policy (CPU: %.1f%%, RAM free: %d MB)",
+				workloadType, resState.CPUUsage, resState.RAMAvailableMb,
+			))
+		}
+
+	case config.PathHigherCapabilityLocal:
+		parts = append(parts, fmt.Sprintf(
+			"Selected HIGHER_CAPABILITY_LOCAL because %s must execute locally and host resources are healthy (RAM: %.1f%% used, %d MB free; CPU: %.1f%%)",
+			workloadType, resState.RAMUsage, resState.RAMAvailableMb, resState.CPUUsage,
+		))
+
+	case config.PathLightweightLocal:
+		if reason, eliminated := infeasiblePaths[config.PathHigherCapabilityLocal]; eliminated {
+			parts = append(parts, fmt.Sprintf(
+				"Selected LIGHTWEIGHT_LOCAL because HIGHER_CAPABILITY_LOCAL was disqualified (%s) and %s requires local execution (%d MB free)",
+				reason, workloadType, resState.RAMAvailableMb,
+			))
+		} else {
+			parts = append(parts, fmt.Sprintf(
+				"Selected LIGHTWEIGHT_LOCAL (%.1fms base) for local %s execution under current load (CPU: %.1f%%, RAM: %.1f%%)",
+				baseLatencyMs, workloadType, resState.CPUUsage, resState.RAMUsage,
 			))
 		}
 
 	case config.PathSimulatedCloud:
 		parts = append(parts, fmt.Sprintf(
-			"Selected SIMULATED_CLOUD because network connectivity is %s (latency: %.1fms), remaining quota is valid, offloading compute from local host",
-			resState.NetworkStatus, resState.LatencyMs,
+			"Selected SIMULATED_CLOUD for eligible %s request (network: %s, latency: %.1fms)",
+			workloadType, resState.NetworkStatus, resState.LatencyMs,
 		))
 
 	case config.PathOfflineFallback:
-		parts = append(parts, fmt.Sprintf(
-			"Selected OFFLINE_FALLBACK because local hardware resources are severely constrained and external network is unavailable, ensuring viva exam continuity without crash",
-		))
+		parts = append(parts,
+			"Selected OFFLINE_FALLBACK because primary local execution paths are constrained; maintaining local continuity without external cloud usage",
+		)
 
 	default:
-		parts = append(parts, fmt.Sprintf("Selected %s based on multi-objective scoring (score: %.1f)", selectedPath, scores[selectedPath].TotalScore))
+		parts = append(parts, fmt.Sprintf("Selected %s (score: %.1f)", selectedPath, scores[selectedPath].TotalScore))
 	}
 
-	// Add constraint context for eliminated paths
-	var eliminatedNotices []string
-	if reason, ok := infeasiblePaths[config.PathSimulatedCloud]; ok && selectedPath != config.PathSimulatedCloud {
-		eliminatedNotices = append(eliminatedNotices, fmt.Sprintf("Cloud path infeasible (%s)", reason))
+	if privacyRestricted {
+		parts = append(parts, "External cloud execution is strictly prohibited by privacy policy for student/proctoring workloads")
 	}
-	if reason, ok := infeasiblePaths[config.PathHigherCapabilityLocal]; ok && selectedPath != config.PathHigherCapabilityLocal {
-		eliminatedNotices = append(eliminatedNotices, fmt.Sprintf("Heavy local path infeasible (%s)", reason))
+
+	keys := make([]string, 0, len(infeasiblePaths))
+	for k := range infeasiblePaths {
+		keys = append(keys, string(k))
+	}
+	sort.Strings(keys)
+
+	var eliminatedNotices []string
+	for _, k := range keys {
+		p := config.ExecutionPathType(k)
+		if p != selectedPath {
+			eliminatedNotices = append(eliminatedNotices, fmt.Sprintf("%s rejected: %s", k, infeasiblePaths[p]))
+		}
 	}
 
 	if len(eliminatedNotices) > 0 {

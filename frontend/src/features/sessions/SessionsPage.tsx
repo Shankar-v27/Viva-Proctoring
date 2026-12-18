@@ -49,7 +49,7 @@ export const SessionsPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['sessions', 'known'] });
       queryClient.invalidateQueries({ queryKey: ['session', updated.sessionId] });
       pushToast({ title: 'Session started', description: `${updated.sessionId} is now ACTIVE`, variant: 'success' });
-      navigate(`/exam/${updated.sessionId}`);
+      navigate(`/management/sessions/${updated.sessionId}`);
     },
     onError: (err) => {
       pushToast({ title: 'Start failed', description: extractErrorMessage(err).message, variant: 'error' });
@@ -239,7 +239,7 @@ export const SessionsPage: React.FC = () => {
                           )}
                           {s.status === 'ACTIVE' && (
                             <Link
-                              to={`/exam/${s.sessionId}`}
+                              to={`/student/viva/${s.sessionId}`}
                               className="inline-flex items-center gap-1 rounded-md bg-violet-600 hover:bg-violet-500 px-2.5 py-1 text-[11px] font-medium text-white"
                             >
                               <Video className="w-3 h-3" />
@@ -247,7 +247,7 @@ export const SessionsPage: React.FC = () => {
                             </Link>
                           )}
                           <Link
-                            to={`/sessions/${s.sessionId}`}
+                            to={`/management/sessions/${s.sessionId}`}
                             className="inline-flex items-center gap-1 rounded-md border border-border bg-elevated hover:bg-subtle px-2.5 py-1 text-[11px] font-medium text-ink"
                           >
                             <Eye className="w-3 h-3" />
@@ -255,7 +255,7 @@ export const SessionsPage: React.FC = () => {
                           </Link>
                           {s.status === 'COMPLETED' && (
                             <Link
-                              to={`/reports/${s.sessionId}`}
+                              to={`/management/reports/${s.sessionId}`}
                               className="inline-flex items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/10 hover:bg-violet-500/20 px-2.5 py-1 text-[11px] font-medium text-violet-200"
                             >
                               <FileBarChart2 className="w-3 h-3" />
@@ -285,7 +285,7 @@ export const SessionsPage: React.FC = () => {
       <CreateSessionModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        onCreated={(id) => navigate(`/sessions/${id}`)}
+        onCreated={(id) => navigate(`/management/sessions/${id}`)}
       />
 
       <ConfirmDeleteSessionModal

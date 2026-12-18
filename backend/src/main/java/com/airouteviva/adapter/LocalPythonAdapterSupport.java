@@ -33,15 +33,18 @@ final class LocalPythonAdapterSupport {
         boolean isHighCap = executionPath == ExecutionPath.HIGHER_CAPABILITY_LOCAL;
 
         return switch (workloadType) {
-            case IDENTITY_VERIFICATION, FACE_DETECTION, MULTIPLE_FACE_DETECTION, OBJECT_DETECTION -> {
+            case IDENTITY_VERIFICATION, FACE_DETECTION, MULTIPLE_FACE_DETECTION, STUDENT_ABSENCE_DETECTION, OBJECT_DETECTION -> {
                 String imageBase64 = firstNonBlank(data, "imageBase64", "evidenceBase64");
                 String candidateId = firstNonBlank(data, "candidateId", "studentId");
                 if (candidateId == null) {
                     candidateId = "candidate";
                 }
                 String referenceImageBase64 = firstNonBlank(data, "referenceImageBase64");
+                String resolvedWorkload = workloadType == WorkloadType.STUDENT_ABSENCE_DETECTION
+                        ? WorkloadType.FACE_DETECTION.name()
+                        : workloadType.name();
                 VisionAnalysisRequest req = new VisionAnalysisRequest(
-                        workloadType.name(),
+                        resolvedWorkload,
                         imageBase64,
                         candidateId,
                         referenceImageBase64,
@@ -97,6 +100,9 @@ final class LocalPythonAdapterSupport {
                 followupReq.putIfAbsent("depth", isHighCap ? "DEEP" : "STANDARD");
                 yield pythonClient.generateFollowUp(followupUrl, followupReq);
             }
+            case QUESTION_GENERATION -> throw new IllegalStateException(
+                    "QUESTION_GENERATION must execute via LocalModelAdapter or CloudQuestionGenerationAdapter"
+            );
         };
     }
 

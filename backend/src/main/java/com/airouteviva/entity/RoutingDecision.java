@@ -35,6 +35,24 @@ public class RoutingDecision {
     @Column(name = "cache_hit")
     private Boolean cacheHit;
 
+    @Column(name = "reason_code", length = 64)
+    private String reasonCode;
+
+    @Column(name = "privacy_restricted", nullable = false)
+    private boolean privacyRestricted = false;
+
+    @Column(name = "rejected_alternatives_json", length = 4096)
+    private String rejectedAlternativesJson;
+
+    @Column(name = "fallback_used", nullable = false)
+    private boolean fallbackUsed = false;
+
+    @Column(name = "provider_or_model", length = 128)
+    private String providerOrModel;
+
+    @Column(name = "routing_latency_ms")
+    private Double routingLatencyMs;
+
     @Column(name = "timestamp", nullable = false)
     private Instant timestamp;
 
@@ -112,6 +130,54 @@ public class RoutingDecision {
 
     public void setCacheHit(Boolean cacheHit) {
         this.cacheHit = cacheHit;
+    }
+
+    public String getReasonCode() {
+        return reasonCode;
+    }
+
+    public void setReasonCode(String reasonCode) {
+        this.reasonCode = reasonCode;
+    }
+
+    public boolean isPrivacyRestricted() {
+        return privacyRestricted;
+    }
+
+    public void setPrivacyRestricted(boolean privacyRestricted) {
+        this.privacyRestricted = privacyRestricted;
+    }
+
+    public String getRejectedAlternativesJson() {
+        return rejectedAlternativesJson;
+    }
+
+    public void setRejectedAlternativesJson(String rejectedAlternativesJson) {
+        this.rejectedAlternativesJson = rejectedAlternativesJson;
+    }
+
+    public boolean isFallbackUsed() {
+        return fallbackUsed;
+    }
+
+    public void setFallbackUsed(boolean fallbackUsed) {
+        this.fallbackUsed = fallbackUsed;
+    }
+
+    public String getProviderOrModel() {
+        return providerOrModel;
+    }
+
+    public void setProviderOrModel(String providerOrModel) {
+        this.providerOrModel = providerOrModel;
+    }
+
+    public Double getRoutingLatencyMs() {
+        return routingLatencyMs;
+    }
+
+    public void setRoutingLatencyMs(Double routingLatencyMs) {
+        this.routingLatencyMs = routingLatencyMs;
     }
 
     public Instant getTimestamp() {

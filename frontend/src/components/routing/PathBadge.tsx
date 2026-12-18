@@ -8,6 +8,8 @@ const PATH_CONFIG: Record<
 > = {
   HIGHER_CAPABILITY_LOCAL: { label: 'Higher Capability Local', variant: 'violet' },
   LIGHTWEIGHT_LOCAL: { label: 'Lightweight Local', variant: 'cyan' },
+  LOCAL_MODEL: { label: 'Local Model (Ollama)', variant: 'violet' },
+  CLOUD_API: { label: 'Cloud API (Q-Gen)', variant: 'blue' },
   CACHE: { label: 'LRU Cache Hit', variant: 'emerald' },
   SIMULATED_CLOUD: { label: 'Simulated Cloud', variant: 'blue' },
   OFFLINE_FALLBACK: { label: 'Offline Fallback', variant: 'amber' },

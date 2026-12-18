@@ -10,14 +10,16 @@ import (
 type WorkloadType string
 
 const (
-	WorkloadIdentityVerification   WorkloadType = "IDENTITY_VERIFICATION"
-	WorkloadFaceDetection          WorkloadType = "FACE_DETECTION"
-	WorkloadMultipleFaceDetection  WorkloadType = "MULTIPLE_FACE_DETECTION"
-	WorkloadObjectDetection        WorkloadType = "OBJECT_DETECTION"
-	WorkloadSpeechToText           WorkloadType = "SPEECH_TO_TEXT"
-	WorkloadAnswerEvaluation       WorkloadType = "ANSWER_EVALUATION"
-	WorkloadCommunicationAnalysis  WorkloadType = "COMMUNICATION_ANALYSIS"
-	WorkloadFollowUpGeneration     WorkloadType = "FOLLOW_UP_GENERATION"
+	WorkloadIdentityVerification    WorkloadType = "IDENTITY_VERIFICATION"
+	WorkloadFaceDetection           WorkloadType = "FACE_DETECTION"
+	WorkloadMultipleFaceDetection   WorkloadType = "MULTIPLE_FACE_DETECTION"
+	WorkloadStudentAbsenceDetection WorkloadType = "STUDENT_ABSENCE_DETECTION"
+	WorkloadObjectDetection         WorkloadType = "OBJECT_DETECTION"
+	WorkloadSpeechToText            WorkloadType = "SPEECH_TO_TEXT"
+	WorkloadAnswerEvaluation        WorkloadType = "ANSWER_EVALUATION"
+	WorkloadCommunicationAnalysis   WorkloadType = "COMMUNICATION_ANALYSIS"
+	WorkloadFollowUpGeneration      WorkloadType = "FOLLOW_UP_GENERATION"
+	WorkloadQuestionGeneration      WorkloadType = "QUESTION_GENERATION"
 )
 
 // ComplexityLevel defines workload complexity
@@ -44,6 +46,8 @@ type ExecutionPathType string
 const (
 	PathLightweightLocal      ExecutionPathType = "LIGHTWEIGHT_LOCAL"
 	PathHigherCapabilityLocal ExecutionPathType = "HIGHER_CAPABILITY_LOCAL"
+	PathLocalModel            ExecutionPathType = "LOCAL_MODEL"
+	PathCloudAPI              ExecutionPathType = "CLOUD_API"
 	PathCache                 ExecutionPathType = "CACHE"
 	PathSimulatedCloud        ExecutionPathType = "SIMULATED_CLOUD"
 	PathOfflineFallback       ExecutionPathType = "OFFLINE_FALLBACK"
@@ -100,21 +104,31 @@ type Config struct {
 	WorkloadDefaultsMap     map[WorkloadType]WorkloadDefaults `json:"workloadDefaults"`
 	DefaultBaselinePath     ExecutionPathType           `json:"defaultBaselinePath"`
 	MockExecution           bool                        `json:"mockExecution"` // true allows standalone testing without Python services
+	ConfigVersion           string                      `json:"configVersion"`
+	CloudConfigured         bool                        `json:"cloudConfigured"`
+	PythonAIServiceURL      string                      `json:"pythonAiServiceUrl"`
 }
 
 // DefaultConfig provides sensible defaults optimized for 8GB RAM college lab environments
 func DefaultConfig() *Config {
+	cloudConfigured := os.Getenv("GEMINI_API_KEY") != "" ||
+		os.Getenv("GROQ_API_KEY") != "" ||
+		os.Getenv("CLOUD_LLM_CONFIGURED") == "true"
+
 	return &Config{
 		ServerPort:              8082,
 		SpringBootURL:           getEnv("SPRING_BOOT_URL", "http://localhost:8080"),
-		PythonLightweightURL:    getEnv("PYTHON_LIGHTWEIGHT_URL", "http://localhost:5001"),
-		PythonHigherCapURL:      getEnv("PYTHON_HIGHER_CAP_URL", "http://localhost:5002"),
-		PythonOfflineURL:        getEnv("PYTHON_OFFLINE_URL", "http://localhost:5003"),
+		PythonLightweightURL:    getEnv("PYTHON_LIGHTWEIGHT_URL", "http://localhost:8001"),
+		PythonHigherCapURL:      getEnv("PYTHON_HIGHER_CAP_URL", "http://localhost:8001"),
+		PythonOfflineURL:        getEnv("PYTHON_OFFLINE_URL", "http://localhost:8001"),
+		PythonAIServiceURL:      getEnv("PYTHON_AI_URL", "http://localhost:8001"),
 		CacheMaxEntries:         1000,
 		CacheTTLSeconds:         3600,
 		SimulatedQuotaLimit:     50,
 		SimulatedCostPerRequest: 0.05,
 		MockExecution:           true, // Enables instant standalone local execution & benchmarks
+		ConfigVersion:           "2.0-privacy-qgen",
+		CloudConfigured:         cloudConfigured,
 		DefaultBaselinePath:     PathHigherCapabilityLocal,
 		Thresholds: ResourceThresholds{
 			CPULowThreshold:     60.0,
@@ -132,14 +146,16 @@ func DefaultConfig() *Config {
 			WeightPriority:   0.10,
 		},
 		WorkloadDefaultsMap: map[WorkloadType]WorkloadDefaults{
-			WorkloadIdentityVerification:  {Complexity: ComplexityLow, Priority: PriorityHigh},
-			WorkloadFaceDetection:         {Complexity: ComplexityLow, Priority: PriorityHigh},
-			WorkloadMultipleFaceDetection: {Complexity: ComplexityLow, Priority: PriorityHigh},
-			WorkloadObjectDetection:       {Complexity: ComplexityMedium, Priority: PriorityMedium},
-			WorkloadSpeechToText:          {Complexity: ComplexityMedium, Priority: PriorityHigh},
-			WorkloadAnswerEvaluation:      {Complexity: ComplexityHigh, Priority: PriorityHigh},
-			WorkloadCommunicationAnalysis: {Complexity: ComplexityMedium, Priority: PriorityMedium},
-			WorkloadFollowUpGeneration:    {Complexity: ComplexityHigh, Priority: PriorityMedium},
+			WorkloadIdentityVerification:    {Complexity: ComplexityLow, Priority: PriorityHigh},
+			WorkloadFaceDetection:           {Complexity: ComplexityLow, Priority: PriorityHigh},
+			WorkloadMultipleFaceDetection:   {Complexity: ComplexityLow, Priority: PriorityHigh},
+			WorkloadStudentAbsenceDetection: {Complexity: ComplexityLow, Priority: PriorityHigh},
+			WorkloadObjectDetection:         {Complexity: ComplexityMedium, Priority: PriorityMedium},
+			WorkloadSpeechToText:            {Complexity: ComplexityMedium, Priority: PriorityHigh},
+			WorkloadAnswerEvaluation:        {Complexity: ComplexityHigh, Priority: PriorityHigh},
+			WorkloadCommunicationAnalysis:   {Complexity: ComplexityMedium, Priority: PriorityMedium},
+			WorkloadFollowUpGeneration:      {Complexity: ComplexityHigh, Priority: PriorityMedium},
+			WorkloadQuestionGeneration:      {Complexity: ComplexityHigh, Priority: PriorityMedium},
 		},
 	}
 }

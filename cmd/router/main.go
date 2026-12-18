@@ -58,7 +58,7 @@ func main() {
 	quotaMgr := quota.NewQuotaManager(cfg.SimulatedQuotaLimit, cfg.SimulatedCostPerRequest)
 	networkMgr := network.NewNetworkManager()
 	pathRegistry := paths.NewPathRegistry(cfg)
-	resMonitor := resources.NewResourceMonitor(cfg)
+	resMonitor := resources.NewResourceMonitorWithNetwork(cfg, networkMgr)
 	resMonitor.Start(2 * time.Second) // Live sampling every 2 seconds
 	defer resMonitor.Stop()
 

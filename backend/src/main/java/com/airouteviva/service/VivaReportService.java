@@ -5,6 +5,7 @@ import com.airouteviva.entity.*;
 import com.airouteviva.entity.enums.ExecutionPath;
 import com.airouteviva.exception.ResourceNotFoundException;
 import com.airouteviva.repository.*;
+import com.airouteviva.security.SecurityUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -56,6 +57,7 @@ public class VivaReportService {
     public VivaReportResponse generateReport(String sessionId) {
         VivaSession session = sessionRepository.findBySessionId(sessionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Session not found: " + sessionId));
+        SecurityUtils.assertStudentOwnsResource(session.getStudentId());
 
         Student student = studentRepository.findByStudentId(session.getStudentId())
                 .orElse(new Student(session.getStudentId(), "Student " + session.getStudentId()));
@@ -66,7 +68,16 @@ public class VivaReportService {
 
         // 1. Build Academic / Domain Section
         VivaReportResponse.VivaDomainSection domainSection = new VivaReportResponse.VivaDomainSection();
-        domainSection.setStudent(new StudentResponse(student.getStudentId(), student.getName(), student.getCreatedAt()));
+        boolean hasPhoto = student.getEnrollmentPhotoPath() != null && !student.getEnrollmentPhotoPath().isBlank();
+        domainSection.setStudent(new StudentResponse(
+                student.getStudentId(),
+                student.getName(),
+                student.getEmail(),
+                student.getDepartment(),
+                student.isActive(),
+                hasPhoto,
+                student.getCreatedAt()
+        ));
         domainSection.setTopic(session.getTopic());
         domainSection.setSessionStatus(session.getStatus().name());
         domainSection.setStartedAt(session.getStartedAt());
@@ -217,17 +228,31 @@ public class VivaReportService {
         aiSection.setProctoringEventCount(events.size());
         aiSection.setTimeline(timeline);
 
-        // Save consolidated VivaReport record
-        String reportId = "REP-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-        vivaReportRepository.save(new VivaReport(
-                reportId,
-                sessionId,
-                domainSection.getEvaluatorSummary(),
-                "Proctoring events recorded: " + events.size(),
-                String.format("AI Requests: %d | Local: %d | Cache Hits: %d | Fallbacks: %d | Avg Latency: %.1fms",
-                        aiRequests.size(), localExec, cacheHitCount, fallbackExec, aiSection.getAverageLatencyMs()),
-                averageScore
-        ));
+        // Save or update consolidated VivaReport record idempotently
+        VivaReport reportEntity = vivaReportRepository.findBySessionId(sessionId).orElse(null);
+        String reportId = reportEntity != null
+                ? reportEntity.getReportId()
+                : "REP-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        String routingSummary = String.format("AI Requests: %d | Local: %d | Cache Hits: %d | Fallbacks: %d | Avg Latency: %.1fms",
+                aiRequests.size(), localExec, cacheHitCount, fallbackExec, aiSection.getAverageLatencyMs());
+        String proctoringSummary = "Proctoring events recorded: " + events.size();
+
+        if (reportEntity == null) {
+            vivaReportRepository.save(new VivaReport(
+                    reportId,
+                    sessionId,
+                    domainSection.getEvaluatorSummary(),
+                    proctoringSummary,
+                    routingSummary,
+                    averageScore
+            ));
+        } else {
+            reportEntity.setSummary(domainSection.getEvaluatorSummary());
+            reportEntity.setProctoringSummary(proctoringSummary);
+            reportEntity.setRoutingSummary(routingSummary);
+            reportEntity.setScoreAverage(averageScore);
+            vivaReportRepository.save(reportEntity);
+        }
 
         VivaReportResponse response = new VivaReportResponse();
         response.setReportId(reportId);

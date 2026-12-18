@@ -51,8 +51,25 @@ func NewLRUCache(capacity int, ttl time.Duration) *LRUCache {
 
 // GenerateKey generates a deterministic SHA-256 cache key from workloadType and input payload
 func GenerateKey(workloadType string, payload interface{}) string {
+	return GenerateKeyWithContext("v1", workloadType, "", "", payload)
+}
+
+// GenerateKeyWithContext includes config version, workload, complexity, priority, and normalized payload
+func GenerateKeyWithContext(
+	configVersion string,
+	workloadType string,
+	complexity string,
+	priority string,
+	payload interface{},
+) string {
 	hasher := sha256.New()
+	hasher.Write([]byte(configVersion))
+	hasher.Write([]byte("|"))
 	hasher.Write([]byte(workloadType))
+	hasher.Write([]byte("|"))
+	hasher.Write([]byte(complexity))
+	hasher.Write([]byte("|"))
+	hasher.Write([]byte(priority))
 	hasher.Write([]byte(":"))
 
 	if payload != nil {

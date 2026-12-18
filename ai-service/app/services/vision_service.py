@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+import os
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,11 +38,26 @@ COCO_CLASSES: Tuple[str, ...] = (
 class VisionService:
     """Local OpenCV + ONNX Runtime vision analysis for PS5 proctoring workloads."""
 
+    _yunet_lock = threading.Lock()
+    _sface_lock = threading.Lock()
+
     def __init__(self, settings: Settings, registry: ModelRegistry) -> None:
         self.settings = settings
         self.registry = registry
         self.device = "cpu"  # OpenCV & CPU ONNX Runtime run reliably on 8 GB CPU machines
 
+        self.registry.register_descriptor(
+            "vision_face_yunet",
+            self._yunet_path().name,
+            device="cpu",
+            memory_intensive=False,
+        )
+        self.registry.register_descriptor(
+            "vision_face_sface",
+            Path(settings.vision_face_embedding_onnx).name,
+            device="cpu",
+            memory_intensive=False,
+        )
         self.registry.register_descriptor(
             "vision_face_haar",
             "opencv-haarcascade-frontalface-default",
@@ -51,6 +68,37 @@ class VisionService:
             "vision_object_onnx",
             Path(settings.vision_object_onnx_path).name,
             device="cpu",
+            memory_intensive=False,
+        )
+
+    def _yunet_path(self) -> Path:
+        override = os.getenv("VISION_FACE_YUNET_ONNX", "").strip()
+        if override:
+            return Path(override)
+        return Path(self.settings.vision_face_embedding_onnx).parent / "face_detection_yunet_2023mar.onnx"
+
+    def _load_yunet_detector(self) -> Optional[Any]:
+        onnx_path = self._yunet_path()
+        if not onnx_path.is_file() or not hasattr(cv2, "FaceDetectorYN"):
+            return None
+
+        score_thresh = float(self.settings.vision_face_confidence_threshold)
+
+        def _loader() -> Any:
+            return cv2.FaceDetectorYN.create(
+                str(onnx_path),
+                "",
+                (320, 320),
+                score_thresh,
+                0.3,
+                5000,
+            )
+
+        return self.registry.get_or_load(
+            "vision_face_yunet",
+            onnx_path.name,
+            "cpu",
+            _loader,
             memory_intensive=False,
         )
 
@@ -131,10 +179,87 @@ class VisionService:
             memory_intensive=False,
         )
 
-    def _detect_faces(
+    @staticmethod
+    def _enhance_low_light(image: np.ndarray) -> np.ndarray:
+        lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
+        l_ch, a_ch, b_ch = cv2.split(lab)
+        clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
+        l_eq = clahe.apply(l_ch)
+        enhanced = cv2.cvtColor(cv2.merge((l_eq, a_ch, b_ch)), cv2.COLOR_LAB2BGR)
+        inv_gamma = 1.0 / 1.4
+        table = np.array([((i / 255.0) ** inv_gamma) * 255.0 for i in range(256)], dtype=np.uint8)
+        return cv2.LUT(enhanced, table)
+
+    def _detect_faces_internal(
         self, image: np.ndarray, prefer_high_capability: bool = False
-    ) -> Tuple[List[Dict[str, Any]], str]:
+    ) -> Tuple[List[Dict[str, Any]], List[Optional[np.ndarray]], str]:
+        if image is None or image.size == 0 or image.shape[0] < 16 or image.shape[1] < 16:
+            return [], [], "invalid-image"
+
         h, w = image.shape[:2]
+        gray_check = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        if float(np.std(gray_check)) < 2.0:
+            # Uniform/blank frame (e.g. covered webcam lens or solid color canvas)
+            yunet_name = self._yunet_path().name
+            return [], [], (f"opencv-yunet-{yunet_name}" if self._yunet_path().is_file() else "opencv-haarcascade-frontalface-default")
+
+        yunet = self._load_yunet_detector()
+        if yunet is not None:
+            scale = 960.0 / float(max(h, w)) if max(h, w) > 960 else 1.0
+            work_img = (
+                cv2.resize(image, (int(round(w * scale)), int(round(h * scale))), interpolation=cv2.INTER_LINEAR)
+                if scale < 1.0
+                else image
+            )
+            wh, ww = work_img.shape[:2]
+            score_thresh = float(self.settings.vision_face_confidence_threshold)
+
+            with self._yunet_lock:
+                yunet.setInputSize((ww, wh))
+                if hasattr(yunet, "setScoreThreshold"):
+                    yunet.setScoreThreshold(score_thresh)
+                _, raw_faces = yunet.detect(work_img)
+                if (raw_faces is None or len(raw_faces) == 0) and float(np.mean(gray_check)) < 75.0:
+                    enhanced = self._enhance_low_light(work_img)
+                    _, raw_faces = yunet.detect(enhanced)
+
+            faces: List[Dict[str, Any]] = []
+            rows: List[Optional[np.ndarray]] = []
+            if raw_faces is not None and len(raw_faces) > 0:
+                inv_scale = 1.0 / scale
+                items: List[Tuple[float, int, Dict[str, Any], np.ndarray]] = []
+                for det in raw_faces:
+                    conf = float(det[14]) if len(det) > 14 else 0.0
+                    if conf < score_thresh:
+                        continue
+                    scaled_row = det.astype(np.float32).copy()
+                    scaled_row[:14] = scaled_row[:14] * inv_scale
+                    x1 = max(0, int(round(float(scaled_row[0]))))
+                    y1 = max(0, int(round(float(scaled_row[1]))))
+                    bw = min(w - x1, int(round(float(scaled_row[2]))))
+                    bh = min(h - y1, int(round(float(scaled_row[3]))))
+                    if bw < 16 or bh < 16:
+                        continue
+                    landmarks = [
+                        [int(round(float(scaled_row[4 + idx * 2]))), int(round(float(scaled_row[5 + idx * 2])))]
+                        for idx in range(5)
+                    ]
+                    items.append((
+                        conf,
+                        bw * bh,
+                        {
+                            "label": "face",
+                            "confidence": round(min(1.0, max(0.0, conf)), 4),
+                            "bbox": [x1, y1, bw, bh],
+                            "landmarks": landmarks,
+                        },
+                        scaled_row,
+                    ))
+                items.sort(key=lambda t: (t[1], t[0]), reverse=True)
+                for _conf, _area, face_dict, row in items:
+                    faces.append(face_dict)
+                    rows.append(row)
+            return faces, rows, f"opencv-yunet-{self._yunet_path().name}"
 
         if prefer_high_capability:
             net = self._load_dnn_face_net()
@@ -147,7 +272,8 @@ class VisionService:
                 )
                 net.setInput(blob)
                 detections = net.forward()
-                faces: List[Dict[str, Any]] = []
+                faces = []
+                rows = []
                 for i in range(detections.shape[2]):
                     conf = float(detections[0, 0, i, 2])
                     if conf >= self.settings.vision_face_confidence_threshold:
@@ -163,11 +289,11 @@ class VisionService:
                                     "bbox": [int(x1), int(y1), int(x2 - x1), int(y2 - y1)],
                                 }
                             )
-                return faces, "opencv-res10-300x300-ssd"
+                            rows.append(None)
+                return faces, rows, "opencv-res10-300x300-ssd"
 
         cascade = self._load_haar_cascade()
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        gray = cv2.equalizeHist(gray)
+        gray = cv2.equalizeHist(gray_check)
         min_dim = max(24, int(min(h, w) * 0.08))
         rects, _reject_levels, weights = cascade.detectMultiScale3(
             gray,
@@ -178,10 +304,10 @@ class VisionService:
         )
 
         faces = []
+        rows = []
         if len(rects) > 0:
             for idx, (x, y, bw, bh) in enumerate(rects):
                 raw_w = float(weights[idx]) if len(weights) > idx else 1.0
-                # Map Haar stage weight smoothly into [0.5, 0.99]
                 conf = round(1.0 / (1.0 + math.exp(-0.5 * raw_w)), 4)
                 faces.append(
                     {
@@ -190,7 +316,16 @@ class VisionService:
                         "bbox": [int(x), int(y), int(bw), int(bh)],
                     }
                 )
-        return faces, "opencv-haarcascade-frontalface-default"
+                rows.append(None)
+        return faces, rows, "opencv-haarcascade-frontalface-default"
+
+    def _detect_faces(
+        self, image: np.ndarray, prefer_high_capability: bool = False
+    ) -> Tuple[List[Dict[str, Any]], str]:
+        faces, _rows, model_name = self._detect_faces_internal(
+            image, prefer_high_capability=prefer_high_capability
+        )
+        return faces, model_name
 
     @staticmethod
     def _crop_face(image: np.ndarray, bbox: List[int]) -> np.ndarray:
@@ -208,14 +343,25 @@ class VisionService:
         probe_bbox: List[int],
         ref_img: np.ndarray,
         ref_bbox: List[int],
+        probe_row: Optional[np.ndarray] = None,
+        ref_row: Optional[np.ndarray] = None,
     ) -> Tuple[float, str]:
         sface = self._load_sface_recognizer()
         if sface is not None:
-            probe_crop = cv2.resize(self._crop_face(probe_img, probe_bbox), (112, 112))
-            ref_crop = cv2.resize(self._crop_face(ref_img, ref_bbox), (112, 112))
-            feat1 = sface.feature(probe_crop)
-            feat2 = sface.feature(ref_crop)
-            cos_sim = float(sface.match(feat1, feat2, cv2.FaceRecognizerSF_FR_COSINE))
+            with self._sface_lock:
+                probe_aligned = (
+                    sface.alignCrop(probe_img, probe_row)
+                    if probe_row is not None
+                    else cv2.resize(self._crop_face(probe_img, probe_bbox), (112, 112))
+                )
+                ref_aligned = (
+                    sface.alignCrop(ref_img, ref_row)
+                    if ref_row is not None
+                    else cv2.resize(self._crop_face(ref_img, ref_bbox), (112, 112))
+                )
+                feat1 = sface.feature(probe_aligned)
+                feat2 = sface.feature(ref_aligned)
+                cos_sim = float(sface.match(feat1, feat2, cv2.FaceRecognizerSF_FR_COSINE))
             normalized = max(0.0, min(1.0, (cos_sim + 1.0) / 2.0))
             return round(normalized, 4), "sface_onnx_cosine"
 
@@ -260,8 +406,8 @@ class VisionService:
         padded = np.full((in_h, in_w, 3), 114, dtype=np.uint8)
         padded[: resized.shape[0], : resized.shape[1]] = resized
 
-        # YOLOX ONNX models expect BGR or RGB NCHW float32
-        blob = padded.transpose((2, 0, 1))[np.newaxis, ...].astype(np.float32)
+        # YOLOX ONNX models expect BGR NCHW float32
+        blob = np.ascontiguousarray(padded.transpose((2, 0, 1))[np.newaxis, ...], dtype=np.float32)
         outputs = session.run(None, {input_meta.name: blob})
         predictions = outputs[0][0]  # shape: [N, 85]
 
@@ -312,17 +458,27 @@ class VisionService:
 
         detections: List[Dict[str, Any]] = []
         if boxes:
-            indices = cv2.dnn.NMSBoxes(
-                boxes,
-                scores,
-                self.settings.vision_object_confidence_threshold,
-                self.settings.vision_object_nms_threshold,
-            )
+            if hasattr(cv2.dnn, "NMSBoxesBatched"):
+                indices = cv2.dnn.NMSBoxesBatched(
+                    boxes,
+                    scores,
+                    class_ids,
+                    self.settings.vision_object_confidence_threshold,
+                    self.settings.vision_object_nms_threshold,
+                )
+            else:
+                indices = cv2.dnn.NMSBoxes(
+                    boxes,
+                    scores,
+                    self.settings.vision_object_confidence_threshold,
+                    self.settings.vision_object_nms_threshold,
+                )
             if len(indices) > 0:
                 for idx in np.array(indices).flatten():
                     detections.append(
                         {
                             "label": COCO_CLASSES[class_ids[idx]],
+                            "classId": int(class_ids[idx]),
                             "confidence": round(scores[idx], 4),
                             "bbox": boxes[idx],
                         }
@@ -344,8 +500,8 @@ class VisionService:
         timestamp = datetime.now(timezone.utc).isoformat()
         prefer_high = (execution_path or "").upper() == "HIGHER_CAPABILITY_LOCAL"
 
-        if workload_type in {"FACE_DETECTION", "MULTIPLE_FACE_DETECTION"}:
-            faces, model_name = self._detect_faces(image, prefer_high_capability=prefer_high)
+        if workload_type in {"FACE_DETECTION", "MULTIPLE_FACE_DETECTION", "STUDENT_ABSENCE_DETECTION"}:
+            faces, _rows, model_name = self._detect_faces_internal(image, prefer_high_capability=prefer_high)
             face_count = len(faces)
             multiple_faces = face_count > 1
             face_present = face_count > 0
@@ -360,6 +516,8 @@ class VisionService:
                     if multiple_faces
                     else ("NORMAL" if face_present else "NO_FACE_DETECTED")
                 )
+            elif workload_type == "STUDENT_ABSENCE_DETECTION":
+                status = "NO_FACE_DETECTED" if not face_present else ("MULTIPLE_FACES_DETECTED" if multiple_faces else "FACE_DETECTED")
             else:
                 status = (
                     "MULTIPLE_FACES_DETECTED"
@@ -387,7 +545,9 @@ class VisionService:
             )
 
         if workload_type == "IDENTITY_VERIFICATION":
-            faces, detector_name = self._detect_faces(image, prefer_high_capability=prefer_high)
+            faces, probe_rows, detector_name = self._detect_faces_internal(
+                image, prefer_high_capability=prefer_high
+            )
             face_count = len(faces)
             multiple_faces = face_count > 1
             face_present = face_count > 0
@@ -405,7 +565,7 @@ class VisionService:
                     multipleFaces=False,
                     facePresent=False,
                     timestamp=timestamp,
-                    method="local_face_comparison",
+                    method="sface_onnx_cosine" if self._load_sface_recognizer() is not None else "local_face_comparison",
                     reason="NO_FACE_IN_FRAME",
                     detections=[],
                     processingTimeMs=elapsed_ms,
@@ -427,7 +587,7 @@ class VisionService:
                     multipleFaces=True,
                     facePresent=True,
                     timestamp=timestamp,
-                    method="local_face_comparison",
+                    method="sface_onnx_cosine" if self._load_sface_recognizer() is not None else "local_face_comparison",
                     reason="MULTIPLE_FACES_IN_FRAME",
                     detections=faces,
                     processingTimeMs=elapsed_ms,
@@ -437,12 +597,22 @@ class VisionService:
                 )
 
             ref_img = reference_image
-            if ref_img is None:
-                ref_img = find_enrolled_face_image(
-                    candidate_id,
+            if ref_img is None and candidate_id:
+                repo_root = Path(__file__).resolve().parents[3]
+                candidate_dirs = [
                     Path(self.settings.enrolled_faces_dir),
-                    self.settings.allowed_image_extensions,
-                )
+                    repo_root / "backend" / "data" / "evidence" / "enrolled_faces",
+                    repo_root / "data" / "evidence" / "enrolled_faces",
+                ]
+                for search_dir in candidate_dirs:
+                    if search_dir.is_dir():
+                        ref_img = find_enrolled_face_image(
+                            candidate_id,
+                            search_dir,
+                            self.settings.allowed_image_extensions,
+                        )
+                        if ref_img is not None:
+                            break
 
             if ref_img is None:
                 elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
@@ -457,7 +627,7 @@ class VisionService:
                     multipleFaces=False,
                     facePresent=True,
                     timestamp=timestamp,
-                    method="local_face_comparison",
+                    method="sface_onnx_cosine" if self._load_sface_recognizer() is not None else "local_face_comparison",
                     reason="NO_REFERENCE_IMAGE",
                     detections=faces,
                     processingTimeMs=elapsed_ms,
@@ -466,7 +636,9 @@ class VisionService:
                     memoryIntensive=False,
                 )
 
-            ref_faces, _ = self._detect_faces(ref_img, prefer_high_capability=prefer_high)
+            ref_faces, ref_rows, _ = self._detect_faces_internal(
+                ref_img, prefer_high_capability=prefer_high
+            )
             if not ref_faces:
                 elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
                 return VisionAnalysisResponse(
@@ -480,8 +652,30 @@ class VisionService:
                     multipleFaces=False,
                     facePresent=True,
                     timestamp=timestamp,
-                    method="local_face_comparison",
+                    method="sface_onnx_cosine" if self._load_sface_recognizer() is not None else "local_face_comparison",
                     reason="NO_FACE_IN_REFERENCE",
+                    detections=faces,
+                    processingTimeMs=elapsed_ms,
+                    model=detector_name,
+                    device=self.device,
+                    memoryIntensive=False,
+                )
+
+            if len(ref_faces) > 1:
+                elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
+                return VisionAnalysisResponse(
+                    verified=False,
+                    faceCount=1,
+                    detectedObjects=[],
+                    confidence=0.0,
+                    status="UNVERIFIED_INVALID_REFERENCE",
+                    workloadType=workload_type,
+                    facesDetected=1,
+                    multipleFaces=False,
+                    facePresent=True,
+                    timestamp=timestamp,
+                    method="sface_onnx_cosine" if self._load_sface_recognizer() is not None else "local_face_comparison",
+                    reason="MULTIPLE_FACES_IN_REFERENCE",
                     detections=faces,
                     processingTimeMs=elapsed_ms,
                     model=detector_name,
@@ -494,6 +688,8 @@ class VisionService:
                 faces[0]["bbox"],
                 ref_img,
                 ref_faces[0]["bbox"],
+                probe_row=probe_rows[0] if probe_rows else None,
+                ref_row=ref_rows[0] if ref_rows else None,
             )
             verified = similarity >= self.settings.identity_similarity_threshold
             elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)

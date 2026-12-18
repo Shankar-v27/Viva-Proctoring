@@ -2,6 +2,7 @@ package resources
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"unsafe"
 
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/config"
+	"github.com/Vibinchandar2299/Viva-Proctoring/internal/network"
 )
 
 // PressureLevel categorizes resource saturation
@@ -58,11 +60,14 @@ type memoryStatusEx struct {
 type ResourceMonitor struct {
 	mu             sync.RWMutex
 	cfg            *config.Config
+	netMgr         *network.NetworkManager
 	currentState   ResourceState
 	overrideState  *ResourceState
 	prevIdleTime   uint64
 	prevKernelTime uint64
 	prevUserTime   uint64
+	prevLinuxTotal uint64
+	prevLinuxIdle  uint64
 	stopChan       chan struct{}
 }
 
@@ -74,6 +79,25 @@ func NewResourceMonitor(cfg *config.Config) *ResourceMonitor {
 	}
 	rm.sampleRealHardware()
 	return rm
+}
+
+// NewResourceMonitorWithNetwork initializes the monitor synchronized with NetworkManager
+func NewResourceMonitorWithNetwork(cfg *config.Config, netMgr *network.NetworkManager) *ResourceMonitor {
+	rm := &ResourceMonitor{
+		cfg:      cfg,
+		netMgr:   netMgr,
+		stopChan: make(chan struct{}),
+	}
+	rm.sampleRealHardware()
+	return rm
+}
+
+// SetNetworkManager attaches a NetworkManager so live network state stays synchronized
+func (rm *ResourceMonitor) SetNetworkManager(netMgr *network.NetworkManager) {
+	rm.mu.Lock()
+	rm.netMgr = netMgr
+	rm.mu.Unlock()
+	rm.sampleRealHardware()
 }
 
 // Start begins periodic background sampling
@@ -104,6 +128,9 @@ func (rm *ResourceMonitor) GetCurrentState() ResourceState {
 
 	if rm.overrideState != nil {
 		res := *rm.overrideState
+		if rm.netMgr != nil && res.NetworkStatus == "" {
+			res.NetworkStatus, res.LatencyMs, res.BandwidthKbps = rm.netMgr.Snapshot()
+		}
 		res.Timestamp = time.Now().UTC().Format(time.RFC3339)
 		res.CPUPressure = rm.calculateCPUPressure(res.CPUUsage)
 		res.RAMPressure = rm.calculateRAMPressure(res.RAMUsage)
@@ -112,6 +139,9 @@ func (rm *ResourceMonitor) GetCurrentState() ResourceState {
 	}
 
 	state := rm.currentState
+	if rm.netMgr != nil {
+		state.NetworkStatus, state.LatencyMs, state.BandwidthKbps = rm.netMgr.Snapshot()
+	}
 	state.Timestamp = time.Now().UTC().Format(time.RFC3339)
 	state.CPUPressure = rm.calculateCPUPressure(state.CPUUsage)
 	state.RAMPressure = rm.calculateRAMPressure(state.RAMUsage)
@@ -161,8 +191,10 @@ func (rm *ResourceMonitor) sampleRealHardware() {
 	if runtime.GOOS == "windows" {
 		totalMb, availMb, ramUsagePct = sampleWindowsRAM()
 		cpuUsagePct = rm.sampleWindowsCPU()
+	} else if runtime.GOOS == "linux" {
+		totalMb, availMb, ramUsagePct = sampleLinuxRAM()
+		cpuUsagePct = rm.sampleLinuxCPU()
 	} else {
-		// Fallback for non-windows
 		var memStats runtime.MemStats
 		runtime.ReadMemStats(&memStats)
 		totalMb = 8192
@@ -172,10 +204,17 @@ func (rm *ResourceMonitor) sampleRealHardware() {
 		}
 		availMb = totalMb - allocMb
 		ramUsagePct = float64(allocMb) / float64(totalMb) * 100.0
-		cpuUsagePct = 25.0
+		cpuUsagePct = 20.0
 	}
 
 	gpuAvailable, gpuUsage, gpuMem := sampleGPU()
+
+	netStatus := config.NetworkGood
+	netLat := 24.0
+	netBw := 50000.0
+	if rm.netMgr != nil {
+		netStatus, netLat, netBw = rm.netMgr.Snapshot()
+	}
 
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
@@ -188,12 +227,118 @@ func (rm *ResourceMonitor) sampleRealHardware() {
 		GPUAvailable:   gpuAvailable,
 		GPUUsage:       gpuUsage,
 		GPUMemoryMb:    gpuMem,
-		NetworkStatus:  config.NetworkGood,
-		LatencyMs:      24.0,
-		BandwidthKbps:  50000.0,
+		NetworkStatus:  netStatus,
+		LatencyMs:      netLat,
+		BandwidthKbps:  netBw,
 		IsSimulated:    false,
 		Timestamp:      time.Now().UTC().Format(time.RFC3339),
 	}
+}
+
+func sampleLinuxRAM() (uint64, uint64, float64) {
+	data, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 8192, 4096, 50.0
+	}
+	var memTotalKb, memAvailKb uint64
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		val, parseErr := strconv.ParseUint(fields[1], 10, 64)
+		if parseErr != nil {
+			continue
+		}
+		switch fields[0] {
+		case "MemTotal:":
+			memTotalKb = val
+		case "MemAvailable:":
+			memAvailKb = val
+		}
+	}
+	totalMb := memTotalKb / 1024
+	availMb := memAvailKb / 1024
+
+	// Respect container cgroup v2 memory limits when smaller than host RAM
+	if cgLimitBytes, err := os.ReadFile("/sys/fs/cgroup/memory.max"); err == nil {
+		s := strings.TrimSpace(string(cgLimitBytes))
+		if s != "" && s != "max" {
+			if limitBytes, err := strconv.ParseUint(s, 10, 64); err == nil {
+				limitMb := limitBytes / (1024 * 1024)
+				if limitMb > 0 && (totalMb == 0 || limitMb < totalMb) {
+					if cgCurrBytes, err := os.ReadFile("/sys/fs/cgroup/memory.current"); err == nil {
+						if currBytes, err := strconv.ParseUint(strings.TrimSpace(string(cgCurrBytes)), 10, 64); err == nil {
+							usedMb := currBytes / (1024 * 1024)
+							totalMb = limitMb
+							if limitMb > usedMb {
+								availMb = limitMb - usedMb
+							} else {
+								availMb = 0
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if totalMb == 0 {
+		return 8192, 4096, 50.0
+	}
+	usedPct := float64(totalMb-availMb) / float64(totalMb) * 100.0
+	if usedPct < 0 {
+		usedPct = 0
+	}
+	return totalMb, availMb, usedPct
+}
+
+func (rm *ResourceMonitor) sampleLinuxCPU() float64 {
+	data, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return 20.0
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if !strings.HasPrefix(line, "cpu ") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			break
+		}
+		var total, idle uint64
+		for i := 1; i < len(fields); i++ {
+			v, parseErr := strconv.ParseUint(fields[i], 10, 64)
+			if parseErr != nil {
+				continue
+			}
+			total += v
+			if i == 4 || i == 5 { // idle + iowait
+				idle += v
+			}
+		}
+
+		rm.mu.Lock()
+		prevT := rm.prevLinuxTotal
+		prevI := rm.prevLinuxIdle
+		rm.prevLinuxTotal = total
+		rm.prevLinuxIdle = idle
+		rm.mu.Unlock()
+
+		if prevT == 0 || total <= prevT {
+			return 15.0
+		}
+		dt := float64(total - prevT)
+		di := float64(idle - prevI)
+		pct := (dt - di) / dt * 100.0
+		if pct < 0 {
+			pct = 0
+		} else if pct > 100 {
+			pct = 100
+		}
+		return pct
+	}
+	return 20.0
 }
 
 func sampleWindowsRAM() (uint64, uint64, float64) {

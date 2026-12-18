@@ -8,8 +8,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.api.communication import router as communication_router
+from app.api.documents import router as documents_router
 from app.api.evaluation import router as evaluation_router
 from app.api.followup import router as followup_router
+from app.api.questions import router as questions_router
 from app.api.speech import router as speech_router
 from app.api.vision import router as vision_router
 from app.core.config import get_settings
@@ -141,6 +143,8 @@ def create_app() -> FastAPI:
     app.include_router(evaluation_router)
     app.include_router(communication_router)
     app.include_router(followup_router)
+    app.include_router(documents_router)
+    app.include_router(questions_router)
 
     return app
 
