@@ -28,6 +28,7 @@ import {
   generateFollowUp,
   getSession,
   getSessionAnswers,
+  recordProctoringEvent,
   sendLiveProctoringTelemetry,
   startSession,
   submitAudioAnswer,
@@ -82,6 +83,7 @@ export const LiveExamPage: React.FC = () => {
   const [textAnswer, setTextAnswer] = useState('');
   const [language, setLanguage] = useState('en');
   const [lastResult, setLastResult] = useState<VivaAnswerResponse | null>(null);
+  const [submittedQuestionIds, setSubmittedQuestionIds] = useState<string[]>([]);
   const [elapsedMs, setElapsedMs] = useState(0);
 
   // Camera & live vision state (real getUserMedia)
@@ -162,6 +164,7 @@ export const LiveExamPage: React.FC = () => {
     setQuestionIdx(0);
     setTextAnswer('');
     setLastResult(null);
+    setSubmittedQuestionIds([]);
     setLiveTranscript(null);
     setRecordedBlob(null);
     setRecordedDurationMs(0);
@@ -559,6 +562,69 @@ export const LiveExamPage: React.FC = () => {
     return () => window.clearInterval(id);
   }, [sessionQuery.data?.proctoringRequired, identityVerified, camPerm, sessionQuery.data?.status]);
 
+  // Monitor tab switching / window focus loss during an ACTIVE proctored session
+  useEffect(() => {
+    const proctoringOn = sessionQuery.data?.proctoringRequired !== false;
+    if (!sessionId || !proctoringOn || !identityVerified || sessionQuery.data?.status !== 'ACTIVE') return;
+
+    const handleFocusViolation = async (reason: string) => {
+      const now = Date.now();
+      const lastAt = lastIncidentAtRef.current['TAB_SWITCH'] ?? 0;
+      if (now - lastAt < 8000) return;
+      lastIncidentAtRef.current['TAB_SWITCH'] = now;
+
+      const msg = `${reason} detected — stay on the active examination window.`;
+      setActiveAlertBanner(msg);
+      try {
+        if (camPerm === 'granted') {
+          const { blob } = await captureFrameWithDims();
+          await analyzeProctoringImage({
+            sessionId,
+            eventType: 'TAB_SWITCH',
+            image: blob,
+            filename: `tab-switch-${now}.jpg`,
+            severity: 'WARNING',
+            description: msg,
+            persistNormal: true,
+            recordIncident: true,
+          });
+        } else {
+          await recordProctoringEvent({
+            sessionId,
+            eventType: 'TAB_SWITCH',
+            severity: 'WARNING',
+            description: msg,
+          });
+        }
+      } catch {
+        // Non-fatal fallback if snapshot upload interrupted while switching away
+        await recordProctoringEvent({
+          sessionId,
+          eventType: 'TAB_SWITCH',
+          severity: 'WARNING',
+          description: msg,
+        }).catch(() => undefined);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        void handleFocusViolation('Browser tab switch');
+      }
+    };
+
+    const onWindowBlur = () => {
+      void handleFocusViolation('Window focus loss');
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+  }, [sessionId, sessionQuery.data?.proctoringRequired, sessionQuery.data?.status, identityVerified, camPerm, captureFrameWithDims]);
+
   // Broadcast live camera/mic status and question progress to Management Monitoring Console
   useEffect(() => {
     const sess = sessionQuery.data;
@@ -757,6 +823,7 @@ export const LiveExamPage: React.FC = () => {
     },
     onSuccess: (res) => {
       setLastResult(res);
+      setSubmittedQuestionIds((prev) => (prev.includes(res.questionId) ? prev : [...prev, res.questionId]));
       setLiveTranscript({
         questionId: res.questionId,
         transcript: res.transcript,
@@ -851,6 +918,8 @@ export const LiveExamPage: React.FC = () => {
       .reverse()
       .find((a) => a.questionId === currentQ?.questionId) ??
     null;
+  const isQuestionLocked = Boolean(activeQuestionResult) || Boolean(currentQ && submittedQuestionIds.includes(currentQ.questionId));
+  const canEditCurrentAnswer = canAnswerQuestions && !isQuestionLocked;
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
@@ -1027,6 +1096,7 @@ export const LiveExamPage: React.FC = () => {
                     {currentQ.questionType}
                   </Badge>
                   <span className="font-mono text-[11px] text-muted">{currentQ.questionId}</span>
+                  {isQuestionLocked && <Badge variant="emerald">Answered & Locked</Badge>}
                 </div>
                 <h2 className="text-base font-medium leading-relaxed text-ink">{currentQ.questionText}</h2>
               </div>
@@ -1118,12 +1188,12 @@ export const LiveExamPage: React.FC = () => {
                   {!recording ? (
                     <button
                       type="button"
-                      disabled={!canAnswerQuestions}
+                      disabled={!canEditCurrentAnswer}
                       onClick={startRecording}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-45 px-4 py-2 text-xs font-medium text-white"
                     >
                       <Mic className="w-3.5 h-3.5" />
-                      {recordedBlob ? 'Re-record Answer' : 'Start Recording'}
+                      {isQuestionLocked ? 'Answer Locked' : recordedBlob ? 'Re-record Answer' : 'Start Recording'}
                     </button>
                   ) : (
                     <button
@@ -1175,13 +1245,15 @@ export const LiveExamPage: React.FC = () => {
             ) : (
               <textarea
                 rows={4}
-                disabled={!canAnswerQuestions}
+                disabled={!canEditCurrentAnswer}
                 value={textAnswer}
                 onChange={(e) => setTextAnswer(e.target.value)}
                 placeholder={
-                  canAnswerQuestions
-                    ? 'Type candidate viva response...'
-                    : 'Complete Camera, Microphone, and Identity Verification above to unlock answering...'
+                  isQuestionLocked
+                    ? 'This question has already been submitted and locked.'
+                    : canAnswerQuestions
+                      ? 'Type candidate viva response...'
+                      : 'Complete Camera, Microphone, and Identity Verification above to unlock answering...'
                 }
                 className="w-full rounded-xl border border-border bg-elevated p-3 text-xs text-ink placeholder:text-muted focus:outline-none focus:border-violet-500 disabled:opacity-60"
               />
@@ -1204,7 +1276,7 @@ export const LiveExamPage: React.FC = () => {
 
               <button
                 type="button"
-                disabled={!canAnswerQuestions || submitAnswerMut.isPending || recording || !currentQ}
+                disabled={!canEditCurrentAnswer || submitAnswerMut.isPending || recording || !currentQ}
                 onClick={() => submitAnswerMut.mutate()}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-45 px-4 py-2 text-xs font-medium text-white"
               >
@@ -1212,6 +1284,11 @@ export const LiveExamPage: React.FC = () => {
                   <>
                     <UploadCloud className="w-3.5 h-3.5 animate-bounce" />
                     Submitting...
+                  </>
+                ) : isQuestionLocked ? (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Submitted & Locked
                   </>
                 ) : (
                   <>

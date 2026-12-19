@@ -18,7 +18,6 @@ import {
 import {
   completeSession,
   generateFollowUp,
-  getEvidenceDownloadUrl,
   getSession,
   getSessionAnswers,
   getSessionProctoringEvents,
@@ -32,6 +31,7 @@ import { useDeleteSession } from '@/hooks/useDeleteSession';
 import { useVivaSocket } from '@/lib/websocket/VivaSocketProvider';
 import { useToast } from '@/hooks/useToast';
 import { extractErrorMessage } from '@/lib/api/client';
+import { AuthenticatedEvidenceImage } from '@/components/ui/AuthenticatedEvidenceMedia';
 import { Badge, EmptyState, Panel, SkeletonBlock, UnavailableNotice } from '@/components/ui/Primitives';
 import { PathBadge } from '@/components/routing/PathBadge';
 import { SessionStatusBadge, SeverityBadge } from '@/components/ui/SessionStatusBadge';
@@ -355,18 +355,13 @@ export const SessionDetailPage: React.FC = () => {
               {(proctoringQuery.data ?? []).map((ev) => (
                 <div key={ev.eventId} className="rounded-xl border border-border bg-elevated/50 p-3.5 flex gap-3">
                   {ev.evidenceId && (
-                    <a
-                      href={getEvidenceDownloadUrl(ev.evidenceId)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="w-24 h-20 rounded-lg overflow-hidden border border-border bg-surface shrink-0"
-                    >
-                      <img
-                        src={getEvidenceDownloadUrl(ev.evidenceId)}
+                    <div className="w-24 h-20 rounded-lg overflow-hidden border border-border bg-surface shrink-0">
+                      <AuthenticatedEvidenceImage
+                        evidenceId={ev.evidenceId}
                         alt={ev.eventType}
                         className="w-full h-full object-cover"
                       />
-                    </a>
+                    </div>
                   )}
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center justify-between gap-2">

@@ -356,6 +356,8 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
         expect.objectContaining({ questionId: 'Q-2', transcript: 'Excessive paging activity.' })
       );
       expect(screen.getByText(/Answer Submitted \(Q-2\)/i)).toBeInTheDocument();
+      expect(screen.getByText('Answered & Locked')).toBeInTheDocument();
+      expect(screen.getByText('Submitted & Locked')).toBeDisabled();
       expect(screen.queryByText(/Score: 84\.5/i)).not.toBeInTheDocument();
     });
   });
