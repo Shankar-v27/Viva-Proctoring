@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+﻿import React, { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, CheckCircle2, FileSpreadsheet, Plus, Search, Upload, UserCheck, UserX, Users } from 'lucide-react';
 import {
@@ -132,7 +132,7 @@ export const StudentsPage: React.FC = () => {
             disabled={bulkMut.isPending}
             className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface hover:bg-elevated px-3.5 py-2 text-xs font-semibold text-ink transition-colors"
           >
-            <FileSpreadsheet className="w-4 h-4 text-cyan-300" />
+            <FileSpreadsheet className="w-4 h-4 text-brand" />
             {bulkMut.isPending ? 'Importing CSV...' : 'Bulk CSV Import'}
           </button>
         </div>
@@ -208,7 +208,7 @@ export const StudentsPage: React.FC = () => {
             <button
               type="submit"
               disabled={createMut.isPending}
-              className="w-full rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-60 text-white text-xs font-semibold py-2.5 flex items-center justify-center gap-1.5"
+              className="w-full rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-60 text-white text-xs font-semibold py-2.5 flex items-center justify-center gap-1.5"
             >
               <Plus className="w-4 h-4" />
               {createMut.isPending ? 'Registering...' : 'Register Student'}
@@ -289,7 +289,7 @@ export const StudentsPage: React.FC = () => {
                             className="inline-flex items-center gap-1 rounded-lg border border-border bg-elevated hover:bg-subtle px-2 py-1 text-[11px] text-ink"
                             title="Upload enrollment photo"
                           >
-                            <Camera className="w-3 h-3 text-cyan-300" />
+                            <Camera className="w-3 h-3 text-brand" />
                             <Upload className="w-3 h-3" />
                           </button>
                           <button
@@ -311,11 +311,11 @@ export const StudentsPage: React.FC = () => {
                           >
                             {s.active !== false ? (
                               <>
-                                <UserX className="w-3 h-3 text-rose-300" /> Deactivate
+                                <UserX className="w-3 h-3 text-state-critical" /> Deactivate
                               </>
                             ) : (
                               <>
-                                <UserCheck className="w-3 h-3 text-emerald-300" /> Activate
+                                <UserCheck className="w-3 h-3 text-state-success" /> Activate
                               </>
                             )}
                           </button>
@@ -329,7 +329,7 @@ export const StudentsPage: React.FC = () => {
           </div>
 
           {editing && (
-            <div className="mt-5 rounded-xl border border-violet-500/30 bg-elevated/80 p-4 space-y-3">
+            <div className="mt-5 rounded-xl border border-brand-border bg-elevated/80 p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-semibold text-ink">Edit Profile: {editing.studentId}</p>
                 <button
@@ -372,7 +372,7 @@ export const StudentsPage: React.FC = () => {
                     },
                   })
                 }
-                className="rounded-lg bg-violet-600 hover:bg-violet-500 text-white px-4 py-1.5 text-xs font-semibold"
+                className="rounded-lg bg-brand hover:bg-brand-hover text-white px-4 py-1.5 text-xs font-semibold"
               >
                 Save Changes
               </button>

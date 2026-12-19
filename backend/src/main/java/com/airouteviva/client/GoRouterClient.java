@@ -52,4 +52,44 @@ public interface GoRouterClient {
      * Flushes the Go router in-process LRU cache.
      */
     void clearCache();
+
+    /**
+     * Sends actual execution outcome feedback to the Go adaptive profiler (best-effort).
+     */
+    default void sendExecutionFeedback(GoExecutionFeedbackRequest feedback) {
+        // optional no-op for test doubles
+    }
+
+    /**
+     * Acquires a fair execution lease from the Go scheduler before local AI inference.
+     */
+    default GoAdmissionAcquireResponse acquireAdmission(GoAdmissionAcquireRequest request) {
+        GoAdmissionAcquireResponse fallback = new GoAdmissionAcquireResponse();
+        fallback.setStatus("ADMITTED");
+        fallback.setDecision("ADMIT_NOW");
+        fallback.setQueueWaitMs(0.0);
+        fallback.setReason("Default test-double admission");
+        return fallback;
+    }
+
+    /**
+     * Releases an acquired execution lease idempotently.
+     */
+    default void releaseAdmission(GoAdmissionReleaseRequest request) {
+        // optional no-op for test doubles
+    }
+
+    /**
+     * Fetches adaptive routing performance profiles from Go router.
+     */
+    default Map<String, Object> getAdaptiveProfiles() {
+        return Map.of("enabled", false, "profiles", java.util.List.of());
+    }
+
+    /**
+     * Fetches live fair scheduler status from Go router.
+     */
+    default Map<String, Object> getAdmissionStatus() {
+        return Map.of("enabled", false, "sessions", java.util.List.of());
+    }
 }

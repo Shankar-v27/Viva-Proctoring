@@ -1,11 +1,28 @@
 from __future__ import annotations
 
+import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+
+from app.core.config import get_settings
+from app.core.exceptions import AIServiceError
+from app.core.executor import configure_executor, get_max_workers, shutdown_executor
+from app.core.logging import setup_logging
+from app.core.model_registry import get_model_registry
+from app.models.responses import HealthResponse, ServiceInfoResponse
+
+settings = get_settings()
+if settings.offline_mode:
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+    os.environ.setdefault("HF_DATASETS_OFFLINE", "1")
+configure_executor(settings.max_workers)
+logger = setup_logging(settings.log_level)
 
 from app.api.communication import router as communication_router
 from app.api.documents import router as documents_router
@@ -14,21 +31,19 @@ from app.api.followup import router as followup_router
 from app.api.questions import router as questions_router
 from app.api.speech import router as speech_router
 from app.api.vision import router as vision_router
-from app.core.config import get_settings
-from app.core.exceptions import AIServiceError
-from app.core.logging import setup_logging
-from app.core.model_registry import get_model_registry
-from app.models.responses import HealthResponse, ServiceInfoResponse
 
 
-settings = get_settings()
-logger = setup_logging(settings.log_level)
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    yield
+    shutdown_executor(wait=False)
 
 
 def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.service_display_name,
         version=settings.service_version,
+        lifespan=_lifespan,
         description=(
             "Local Python AI execution layer for AI-ROUTE VIVA. "
             "Executes vision, speech-to-text, answer evaluation, communication analysis, "

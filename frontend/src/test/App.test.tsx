@@ -559,4 +559,134 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
       expect(resolveSpy).toHaveBeenCalledWith('EVT-901', { status: 'RESOLVED' });
     });
   });
+
+  it('renders Adaptive Intelligence and Fair Scheduler tabs in RoutingPage', async () => {
+    seedManagementAuth();
+    vi.spyOn(endpoints, 'getCurrentResources').mockResolvedValue({
+      cpuUsage: 32,
+      ramUsage: 48,
+      ramTotalMb: 8192,
+      ramAvailableMb: 4250,
+      gpuAvailable: false,
+      gpuUsage: 0,
+      gpuMemoryMb: 0,
+      networkStatus: 'OFFLINE',
+      latencyMs: 0,
+      bandwidthKbps: 0,
+      cpuPressure: 'LOW',
+      ramPressure: 'LOW',
+      isSimulated: false,
+      timestamp: new Date().toISOString(),
+    });
+    vi.spyOn(endpoints, 'getLiveRoutingHistory').mockResolvedValue({ total: 0, history: [] });
+    vi.spyOn(endpoints, 'getLiveRoutingMetrics').mockResolvedValue({
+      totalRequests: 12,
+      localRequests: 12,
+      cacheHits: 0,
+      fallbackRequests: 0,
+      simulatedCloudRequests: 0,
+      failedRequests: 0,
+      averageLatency: 120,
+      peakCPU: 45,
+      peakRAM: 52,
+      resourceAdaptationEvents: 1,
+      averageEstimatedCost: 0,
+      totalEstimatedCost: 0,
+      quotaRemaining: 50,
+    });
+    vi.spyOn(endpoints, 'getQuestionBankAIStatus').mockResolvedValue({
+      cloud: { configured: false, provider: 'DISABLED_OFFLINE', model: '', reason: 'Strict offline mode' },
+      ollama: { available: false, reachable: false, installedModels: [] },
+      goRouter: {},
+    });
+    vi.spyOn(endpoints, 'getAdaptiveProfiles').mockResolvedValue({
+      enabled: true,
+      total_feedback_events: 12,
+      duplicate_events: 1,
+      rejected_events: 0,
+      profile_count: 1,
+      ewma_alpha: 0.3,
+      min_samples_for_blend: 5,
+      mature_sample_count: 20,
+      profiles: [
+        {
+          key: 'SPEECH_TO_TEXT|LIGHTWEIGHT_LOCAL|faster-whisper',
+          workload_type: 'SPEECH_TO_TEXT',
+          selected_path: 'LIGHTWEIGHT_LOCAL',
+          model_identifier: 'faster-whisper',
+          sample_count: 12,
+          success_count: 12,
+          failure_count: 0,
+          recent_failure_count: 0,
+          base_latency_ms: 85,
+          ewma_latency_ms: 142.5,
+          blended_latency_ms: 112.0,
+          p50_latency_ms: 140,
+          p95_latency_ms: 185,
+          last_predicted_latency_ms: 112,
+          observed_success_rate: 1,
+          base_memory_mb: 768,
+          ewma_memory_delta_mb: 820,
+          estimated_memory_mb: 792,
+          memory_sample_count: 12,
+          blend_weight: 0.4,
+          maturity: 'WARM',
+          influenced_decisions: 4,
+          simulated_sample_count: 0,
+          last_updated: new Date().toISOString(),
+        },
+      ],
+    });
+    vi.spyOn(endpoints, 'getAdmissionStatus').mockResolvedValue({
+      enabled: true,
+      active_executions: 2,
+      max_global_concurrency: 4,
+      max_per_session: 2,
+      queue_depth: 1,
+      max_queue_depth: 64,
+      managed_ram_budget_mb: 8192,
+      safety_reserve_ram_mb: 1536,
+      usable_managed_ram_mb: 6656,
+      real_available_ram_mb: 4250,
+      reserved_ram_mb: 1536,
+      remaining_allocatable_mb: 2714,
+      cpu_usage_pct: 32,
+      gpu_available: false,
+      is_simulated_hardware: false,
+      queued_by_priority: { CRITICAL: 0, HIGH: 1, NORMAL: 0, LOW: 0, BACKGROUND: 0 },
+      active_by_priority: { CRITICAL: 1, HIGH: 1, NORMAL: 0, LOW: 0, BACKGROUND: 0 },
+      sessions: [
+        { session_reference: 'SES-ABCDEF123456', active: 1, queued: 0, admitted: 5, completed: 4, rejected: 0, deferred: 0 },
+      ],
+      total_admitted: 12,
+      total_immediate_admits: 9,
+      total_queued_admits: 3,
+      total_deferred: 1,
+      total_rejected: 0,
+      total_expired: 0,
+      total_released: 10,
+      total_reaped_leases: 0,
+      avg_queue_wait_ms: 24.5,
+      p50_queue_wait_ms: 18,
+      p95_queue_wait_ms: 62,
+      fairness_ratio: 0.96,
+      priority_aging_events: 1,
+      timestamp: new Date().toISOString(),
+    });
+
+    renderWithProviders(<RoutingPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Adaptive Intelligence' }));
+    await waitFor(() => {
+      expect(screen.getByText('Active Profiles')).toBeInTheDocument();
+      expect(screen.getByText('faster-whisper')).toBeInTheDocument();
+      expect(screen.getByText('WARM')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fair Scheduler' }));
+    await waitFor(() => {
+      expect(screen.getByText('Managed RAM Budget (8192 MB hard cap)')).toBeInTheDocument();
+      expect(screen.getByText('SES-ABCDEF123456')).toBeInTheDocument();
+    });
+  });
 });

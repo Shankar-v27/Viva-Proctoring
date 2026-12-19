@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -337,7 +337,7 @@ export const QuestionBankPage: React.FC = () => {
                 type="button"
                 onClick={() => setTab(t.id)}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                  tab === t.id ? 'bg-violet-600 text-white' : 'text-muted hover:text-ink'
+                  tab === t.id ? 'bg-brand text-white' : 'text-muted hover:text-ink'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -352,7 +352,7 @@ export const QuestionBankPage: React.FC = () => {
       <div className="grid sm:grid-cols-2 gap-3">
         <Panel className="p-3.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Cloud className="w-4 h-4 text-cyan-300 shrink-0" />
+            <Cloud className="w-4 h-4 text-brand shrink-0" />
             <div className="min-w-0">
               <p className="text-xs font-semibold text-ink">
                 CLOUD_API (Question Generation Only)
@@ -371,7 +371,7 @@ export const QuestionBankPage: React.FC = () => {
 
         <Panel className="p-3.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Cpu className="w-4 h-4 text-violet-300 shrink-0" />
+            <Cpu className="w-4 h-4 text-brand shrink-0" />
             <div className="min-w-0">
               <p className="text-xs font-semibold text-ink">LOCAL_MODEL (Local AI Libraries)</p>
               <p className="text-[11px] text-muted truncate">
@@ -485,7 +485,7 @@ export const QuestionBankPage: React.FC = () => {
               <button
                 type="submit"
                 disabled={saveManualMut.isPending}
-                className="w-full rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold py-2.5 flex items-center justify-center gap-1.5"
+                className="w-full rounded-xl bg-brand hover:bg-brand-hover text-white text-xs font-semibold py-2.5 flex items-center justify-center gap-1.5"
               >
                 <Plus className="w-4 h-4" />
                 {editingItem ? 'Update Question' : 'Add to Question Bank'}
@@ -502,7 +502,7 @@ export const QuestionBankPage: React.FC = () => {
                     type="button"
                     onClick={() => setStatusFilter(st)}
                     className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
-                      statusFilter === st ? 'bg-violet-500/20 text-ink border border-violet-400/40' : 'text-muted hover:text-ink'
+                      statusFilter === st ? 'bg-brand-soft text-ink border border-brand-border' : 'text-muted hover:text-ink'
                     }`}
                   >
                     {st}
@@ -545,7 +545,7 @@ export const QuestionBankPage: React.FC = () => {
                           batchSize: 10,
                         })
                       }
-                      className="inline-flex items-center gap-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 px-2.5 py-1.5 text-[11px] font-medium text-white shrink-0"
+                      className="inline-flex items-center gap-1 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-50 px-2.5 py-1.5 text-[11px] font-medium text-white shrink-0"
                       title="Use Groq Cloud API (batches of 10) to generate expected reference answers & rubrics for imported questions"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
@@ -592,7 +592,7 @@ export const QuestionBankPage: React.FC = () => {
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono font-semibold text-cyan-300">{item.questionId}</span>
+                        <span className="font-mono font-semibold text-brand">{item.questionId}</span>
                         <Badge
                           variant={
                             item.status === 'APPROVED' ? 'emerald' : item.status === 'ARCHIVED' ? 'default' : 'amber'
@@ -619,7 +619,7 @@ export const QuestionBankPage: React.FC = () => {
                             type="button"
                             onClick={() => deleteMut.mutate(item.questionId)}
                             title="Delete question"
-                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-1 text-[11px] text-rose-200 inline-flex items-center gap-1"
+                            className="rounded-lg border border-state-critical-border bg-state-critical-bg hover:bg-rose-500/20 px-2 py-1 text-[11px] text-state-critical inline-flex items-center gap-1"
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>
@@ -663,7 +663,7 @@ export const QuestionBankPage: React.FC = () => {
                             type="button"
                             disabled={enrichMut.isPending}
                             onClick={() => enrichMut.mutate({ questionIds: [item.questionId], batchSize: 1 })}
-                            className="rounded-md border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-0.5 text-[10px] font-medium text-cyan-200"
+                            className="rounded-md border border-brand-border bg-brand-soft hover:bg-brand-hover/20 px-2 py-0.5 text-[10px] font-medium text-brand"
                           >
                             Gen Ref Answer (Groq)
                           </button>
@@ -711,7 +711,7 @@ export const QuestionBankPage: React.FC = () => {
                 type="button"
                 onClick={() => pdfInputRef.current?.click()}
                 disabled={uploadPdfMut.isPending}
-                className="w-full rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-60 text-white text-xs font-semibold py-2.5 flex items-center justify-center gap-2"
+                className="w-full rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-60 text-white text-xs font-semibold py-2.5 flex items-center justify-center gap-2"
               >
                 <FileUp className="w-4 h-4" />
                 {uploadPdfMut.isPending ? 'Extracting PDF locally...' : 'Select & Upload PDF'}
@@ -746,7 +746,7 @@ export const QuestionBankPage: React.FC = () => {
                     key={doc.docId}
                     className={`rounded-xl border p-3.5 text-xs transition-colors ${
                       selectedDoc?.docId === doc.docId
-                        ? 'border-cyan-400/50 bg-cyan-500/10'
+                        ? 'border-brand bg-brand-soft'
                         : 'border-border bg-elevated/50'
                     }`}
                   >
@@ -791,7 +791,7 @@ export const QuestionBankPage: React.FC = () => {
                                 if (doc.subject) setGenSubject(doc.subject);
                                 setTab('generate');
                               }}
-                              className="rounded-lg bg-violet-600 hover:bg-violet-500 px-2.5 py-1 text-[11px] text-white"
+                              className="rounded-lg bg-brand hover:bg-brand-hover px-2.5 py-1 text-[11px] text-white"
                             >
                               Use for AI Generation
                             </button>
@@ -800,7 +800,7 @@ export const QuestionBankPage: React.FC = () => {
                       </div>
                     </div>
                     {doc.errorMessage && (
-                      <p className="text-[11px] text-rose-300 mt-1.5">{doc.errorMessage}</p>
+                      <p className="text-[11px] text-state-critical mt-1.5">{doc.errorMessage}</p>
                     )}
                   </div>
                 ))}
@@ -944,11 +944,11 @@ export const QuestionBankPage: React.FC = () => {
                     }}
                     className={`rounded-xl border px-3 py-2 text-xs font-medium text-left ${
                       genMode === 'LOCAL_MODEL'
-                        ? 'border-violet-400/60 bg-violet-500/15 text-ink'
+                        ? 'border-brand bg-brand-soft text-ink'
                         : 'border-border bg-elevated text-muted'
                     }`}
                   >
-                    <Cpu className="w-3.5 h-3.5 inline mr-1 text-violet-300" />
+                    <Cpu className="w-3.5 h-3.5 inline mr-1 text-brand" />
                     LOCAL_MODEL
                     <span className="block text-[10px] text-muted mt-0.5">
                       Local AI Libraries (Offline Ready)
@@ -962,11 +962,11 @@ export const QuestionBankPage: React.FC = () => {
                     }}
                     className={`rounded-xl border px-3 py-2 text-xs font-medium text-left ${
                       genMode === 'CLOUD_API'
-                        ? 'border-cyan-400/60 bg-cyan-500/15 text-ink'
+                        ? 'border-brand bg-brand-soft text-ink'
                         : 'border-border bg-elevated text-muted'
                     }`}
                   >
-                    <Cloud className="w-3.5 h-3.5 inline mr-1 text-cyan-300" />
+                    <Cloud className="w-3.5 h-3.5 inline mr-1 text-brand" />
                     CLOUD_API
                     <span className="block text-[10px] text-muted mt-0.5">
                       {aiStatus?.cloud.configured ? aiStatus.cloud.provider : 'Not Configured'}
@@ -978,7 +978,7 @@ export const QuestionBankPage: React.FC = () => {
               <button
                 type="submit"
                 disabled={generateMut.isPending}
-                className="w-full rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-60 text-white text-xs font-semibold py-2.5 flex items-center justify-center gap-1.5"
+                className="w-full rounded-xl bg-brand hover:bg-brand-hover disabled:opacity-60 text-white text-xs font-semibold py-2.5 flex items-center justify-center gap-1.5"
               >
                 <Sparkles className="w-4 h-4" />
                 {generateMut.isPending ? `Generating via ${genMode}...` : `Generate Questions (${genMode})`}
@@ -993,11 +993,11 @@ export const QuestionBankPage: React.FC = () => {
             />
 
             {cloudFailureReason && (
-              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 space-y-2.5 text-xs">
+              <div className="rounded-xl border border-state-warning-border bg-state-warning-bg p-4 space-y-2.5 text-xs">
                 <div className="flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <AlertTriangle className="w-4 h-4 text-state-warning shrink-0 mt-0.5" />
                   <div>
-                    <p className="font-semibold text-amber-200">CLOUD_API unavailable or rejected</p>
+                    <p className="font-semibold text-state-warning">CLOUD_API unavailable or rejected</p>
                     <p className="text-muted mt-0.5">{cloudFailureReason}</p>
                   </div>
                 </div>
@@ -1007,7 +1007,7 @@ export const QuestionBankPage: React.FC = () => {
                     setGenMode('LOCAL_MODEL');
                     generateMut.mutate('LOCAL_MODEL');
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white px-3 py-1.5 text-xs font-semibold"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand hover:bg-brand-hover text-white px-3 py-1.5 text-xs font-semibold"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   Retry with LOCAL_MODEL (Local Offline Extractor)
@@ -1041,7 +1041,7 @@ export const QuestionBankPage: React.FC = () => {
                   {lastGenResult.questions.map((q) => (
                     <div key={q.questionId} className="rounded-xl border border-border bg-elevated/50 p-3.5 text-xs space-y-1.5">
                       <div className="flex items-center justify-between">
-                        <span className="font-mono text-cyan-300">{q.questionId}</span>
+                        <span className="font-mono text-brand">{q.questionId}</span>
                         <div className="flex items-center gap-1.5">
                           <Badge variant="amber">{q.status}</Badge>
                           <button

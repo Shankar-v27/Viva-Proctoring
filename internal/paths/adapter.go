@@ -123,6 +123,9 @@ func (ec *ExecutionCoordinator) Execute(ctx context.Context, req *RouteExecution
 		return res, err
 
 	case config.PathCloudAPI, config.PathSimulatedCloud:
+		if ec.cfg.StrictOfflineMode {
+			return nil, fmt.Errorf("strict offline mode violation: external cloud execution disabled for %s", req.WorkloadType)
+		}
 		if req.WorkloadType != config.WorkloadQuestionGeneration {
 			return nil, fmt.Errorf("privacy policy violation: external cloud execution prohibited for %s", req.WorkloadType)
 		}
@@ -255,6 +258,15 @@ func (ec *ExecutionCoordinator) executeMock(
 			"confidence":     0.98,
 			"quotaRemaining": ec.quotaMgr.Summary()["quotaRemaining"],
 			"summary":        fmt.Sprintf("Evaluated %s via simulated cloud API", req.WorkloadType),
+		}
+
+	case config.PathLocalModel:
+		simulatedDelay = 190 * time.Millisecond
+		output = map[string]interface{}{
+			"status":     "PROCESSED_LOCAL_MODEL",
+			"workload":   req.WorkloadType,
+			"confidence": 0.94,
+			"summary":    fmt.Sprintf("Evaluated %s using local AI model runtime (offline)", req.WorkloadType),
 		}
 
 	case config.PathOfflineFallback:

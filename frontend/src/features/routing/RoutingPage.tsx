@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -22,6 +23,8 @@ import {
 } from 'lucide-react';
 import {
   compareBenchmark,
+  getAdaptiveProfiles,
+  getAdmissionStatus,
   getCurrentResources,
   getLiveRoutingHistory,
   getLiveRoutingMetrics,
@@ -30,6 +33,7 @@ import {
   simulateGoCondition,
   submitAIWorkload,
 } from '@/lib/api/endpoints';
+import { AdaptiveIntelligencePanel, FairSchedulerPanel } from './AifecTelemetryPanels';
 import { useKnownSessions } from '@/hooks/useKnownSessions';
 import { useToast } from '@/hooks/useToast';
 import { useVivaSocket } from '@/lib/websocket/VivaSocketProvider';
@@ -57,9 +61,9 @@ const ALL_PATHS: Array<{ id: ExecutionPath; title: string; desc: string; whenUse
   },
   {
     id: 'CLOUD_API',
-    title: 'Cloud API (Groq)',
-    desc: 'Free-tier · Mgmt QGen only',
-    whenUsed: 'Allowed ONLY for Management Question Bank generation when online.',
+    title: 'Cloud API (Offline Guard)',
+    desc: 'Blocked when STRICT_OFFLINE_MODE=true',
+    whenUsed: 'Preserved for PS1 contract compatibility; unconditionally disabled in strict offline mode.',
   },
   {
     id: 'HIGHER_CAPABILITY_LOCAL',
@@ -264,8 +268,20 @@ export const RoutingPage: React.FC = () => {
     return active?.sessionId ?? sessions[0]?.sessionId ?? 'ALL_LIVE';
   });
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
   const [streamFilter, setStreamFilter] = useState<StreamFilter>('ALL');
   const [showSimulator, setShowSimulator] = useState(false);
+  const urlTab = (searchParams.get('tab') || 'PIPELINE').toUpperCase();
+  const dashboardTab: 'PIPELINE' | 'ADAPTIVE' | 'SCHEDULER' =
+    urlTab === 'ADAPTIVE' ? 'ADAPTIVE' : urlTab === 'SCHEDULER' ? 'SCHEDULER' : 'PIPELINE';
+  const setDashboardTab = (next: 'PIPELINE' | 'ADAPTIVE' | 'SCHEDULER') => {
+    if (next === 'PIPELINE') {
+      searchParams.delete('tab');
+      setSearchParams(searchParams, { replace: true });
+    } else {
+      setSearchParams({ tab: next }, { replace: true });
+    }
+  };
 
   // Simulator / manual workload state (preserved inside collapsible drawer)
   const [workloadType, setWorkloadType] = useState<WorkloadType>('ANSWER_EVALUATION');
@@ -305,6 +321,20 @@ export const RoutingPage: React.FC = () => {
     queryKey: ['routing', 'live', 'metrics'],
     queryFn: getLiveRoutingMetrics,
     refetchInterval: 4000,
+    retry: false,
+  });
+
+  const adaptiveQuery = useQuery({
+    queryKey: ['routing', 'adaptive', 'profiles'],
+    queryFn: getAdaptiveProfiles,
+    refetchInterval: 4000,
+    retry: false,
+  });
+
+  const admissionQuery = useQuery({
+    queryKey: ['routing', 'admission', 'status'],
+    queryFn: getAdmissionStatus,
+    refetchInterval: 3000,
     retry: false,
   });
 
@@ -486,7 +516,7 @@ export const RoutingPage: React.FC = () => {
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-ink">Viva Session AI Routing Journey</h1>
           <p className="text-xs text-muted mt-1">
-            Follow every AI request in a Viva session step-by-step — where it traveled, which path won, and why other paths were skipped.
+            Follow every AI request in a Viva session step-by-step — adaptive performance calibration, fair multi-session scheduling, and privacy-first local routing.
           </p>
         </div>
 
@@ -496,24 +526,70 @@ export const RoutingPage: React.FC = () => {
             Live: {wsStatus}
           </Badge>
 
-          <button
-            type="button"
-            onClick={() => setShowSimulator((s) => !s)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface hover:bg-elevated px-3 py-2 text-xs font-medium text-ink transition-colors"
-          >
-            <Wrench className="w-3.5 h-3.5 text-cyan-300" />
-            Demo & Simulator
-            {showSimulator ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          </button>
+          {dashboardTab === 'PIPELINE' && (
+            <button
+              type="button"
+              onClick={() => setShowSimulator((s) => !s)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface hover:bg-elevated px-3 py-2 text-xs font-medium text-ink transition-colors"
+            >
+              <Wrench className="w-3.5 h-3.5 text-brand" />
+              Demo & Simulator
+              {showSimulator ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          )}
         </div>
       </div>
+
+      {/* AIFEC Tab Bar */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-border pb-2">
+        {(
+          [
+            { id: 'PIPELINE', label: 'Router Pipeline' },
+            { id: 'ADAPTIVE', label: 'Adaptive Intelligence' },
+            { id: 'SCHEDULER', label: 'Fair Scheduler' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setDashboardTab(tab.id)}
+            className={cn(
+              'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border',
+              dashboardTab === tab.id
+                ? 'border-brand bg-brand-soft text-brand'
+                : 'border-border bg-surface text-muted hover:text-ink hover:bg-elevated'
+            )}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {dashboardTab === 'ADAPTIVE' && (
+        <AdaptiveIntelligencePanel
+          data={adaptiveQuery.data}
+          isLoading={adaptiveQuery.isLoading}
+          isError={adaptiveQuery.isError}
+        />
+      )}
+
+      {dashboardTab === 'SCHEDULER' && (
+        <FairSchedulerPanel
+          data={admissionQuery.data}
+          isLoading={admissionQuery.isLoading}
+          isError={admissionQuery.isError}
+        />
+      )}
+
+      {dashboardTab === 'PIPELINE' && (
+      <div className="space-y-5">
 
       {/* Session Scope Selector + Summary Strip */}
       <Panel className="p-4 space-y-3">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="h-9 w-9 rounded-lg border border-violet-500/30 bg-violet-500/10 flex items-center justify-center shrink-0">
-              <Layers className="w-4 h-4 text-violet-300" />
+            <div className="h-9 w-9 rounded-lg border border-brand-border bg-brand-soft flex items-center justify-center shrink-0">
+              <Layers className="w-4 h-4 text-brand" />
             </div>
             <div>
               <p className="text-xs font-semibold text-ink">Select Viva Session or System Feed</p>
@@ -562,7 +638,7 @@ export const RoutingPage: React.FC = () => {
             <p className="text-base font-semibold text-ink font-mono mt-0.5">
               {selectedScope === 'ALL_LIVE' ? metricsQuery.data?.localRequests ?? scopeCounts.local : scopeCounts.local}{' '}
               <span className="text-muted text-xs">/</span>{' '}
-              <span className="text-sky-300">
+              <span className="text-ink-secondary">
                 {selectedScope === 'ALL_LIVE'
                   ? metricsQuery.data?.cloudQuestionGenRequests ?? scopeCounts.cloud
                   : scopeCounts.cloud}
@@ -576,11 +652,11 @@ export const RoutingPage: React.FC = () => {
           <div className="rounded-lg border border-border bg-elevated/50 px-3 py-2.5">
             <span className="text-[11px] text-muted">Cache Hits & Fallbacks</span>
             <p className="text-base font-semibold font-mono mt-0.5">
-              <span className="text-emerald-300">
+              <span className="text-state-success">
                 {selectedScope === 'ALL_LIVE' ? metricsQuery.data?.cacheHits ?? scopeCounts.cache : scopeCounts.cache}
               </span>{' '}
               <span className="text-muted text-xs">/</span>{' '}
-              <span className="text-amber-300">
+              <span className="text-state-warning">
                 {selectedScope === 'ALL_LIVE'
                   ? metricsQuery.data?.fallbackRequests ?? scopeCounts.fallback
                   : scopeCounts.fallback}
@@ -591,7 +667,7 @@ export const RoutingPage: React.FC = () => {
 
           <div className="rounded-lg border border-border bg-elevated/50 px-3 py-2.5">
             <span className="text-[11px] text-muted">Privacy Kept Local</span>
-            <p className="text-base font-semibold text-violet-300 font-mono flex items-center gap-1.5 mt-0.5">
+            <p className="text-base font-semibold text-brand font-mono flex items-center gap-1.5 mt-0.5">
               <Lock className="w-3.5 h-3.5" />
               {selectedScope === 'ALL_LIVE'
                 ? metricsQuery.data?.privacyBlockedCloudCount ?? scopeCounts.privacy
@@ -672,9 +748,9 @@ export const RoutingPage: React.FC = () => {
                 ? `Route: ${formatMs(activeStep.routingLatencyMs ?? activeStep.latencyMs)}`
                 : '—',
               sub: activeStep?.cacheHit
-                ? 'AI: 0.0ms (returned from cache)'
+                ? 'Queue: 0.0ms · AI: 0.0ms (cache bypass)'
                 : lastOrch && lastOrch.aiRequest.requestId === activeStep?.requestId
-                ? `AI: ${formatMs(lastOrch.aiInferenceLatencyMs)}`
+                ? `Queue: ${formatMs(lastOrch.queueWaitMs ?? 0)} · AI: ${formatMs(lastOrch.aiInferenceLatencyMs)} · Total: ${formatMs(lastOrch.totalLatencyMs ?? ((lastOrch.routingLatencyMs ?? 0) + (lastOrch.queueWaitMs ?? 0) + (lastOrch.aiInferenceLatencyMs ?? 0)))}`
                 : `Total time: ${formatMs(activeStep?.latencyMs)}`,
               active: Boolean(activeStep),
             },
@@ -690,7 +766,7 @@ export const RoutingPage: React.FC = () => {
               >
                 <div className="flex items-center justify-between gap-1 text-[11px] text-muted">
                   <span>{stage.step}</span>
-                  <Icon className={cn('w-3.5 h-3.5', stage.active ? 'text-cyan-300' : 'text-muted')} />
+                  <Icon className={cn('w-3.5 h-3.5', stage.active ? 'text-brand' : 'text-muted')} />
                 </div>
                 <div className="mt-2">
                   <p className="text-xs font-semibold text-ink truncate" title={stage.val}>
@@ -721,9 +797,9 @@ export const RoutingPage: React.FC = () => {
                 className={cn(
                   'rounded-xl border p-3 transition-all flex flex-col justify-between',
                   selected
-                    ? 'border-violet-500/60 bg-violet-500/12 shadow-panel'
+                    ? 'border-brand bg-brand-soft shadow-panel'
                     : infeasibleReason
-                    ? 'border-rose-500/20 bg-rose-500/5 opacity-85'
+                    ? 'border-state-critical-border bg-state-critical-bg opacity-85'
                     : 'border-border bg-elevated/40'
                 )}
               >
@@ -733,7 +809,7 @@ export const RoutingPage: React.FC = () => {
                     {selected ? (
                       <Badge variant="violet">CHOSEN</Badge>
                     ) : infeasibleReason ? (
-                      <XCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                      <XCircle className="w-3.5 h-3.5 text-state-critical shrink-0" />
                     ) : null}
                   </div>
                   <p className="text-[10px] text-muted mt-1">{p.whenUsed}</p>
@@ -741,14 +817,14 @@ export const RoutingPage: React.FC = () => {
 
                 <div className="mt-2 pt-1.5 border-t border-border/50">
                   {pathScore !== undefined && (
-                    <p className="text-[11px] font-mono text-cyan-300">Score: {Number(pathScore).toFixed(3)}</p>
+                    <p className="text-[11px] font-mono text-brand">Score: {Number(pathScore).toFixed(3)}</p>
                   )}
                   {infeasibleReason ? (
-                    <p className="text-[10px] text-rose-300 line-clamp-2" title={infeasibleReason}>
+                    <p className="text-[10px] text-state-critical line-clamp-2" title={infeasibleReason}>
                       {infeasibleReason}
                     </p>
                   ) : selected ? (
-                    <p className="text-[10px] text-emerald-300">Executed for this request</p>
+                    <p className="text-[10px] text-state-success">Executed for this request</p>
                   ) : (
                     <p className="text-[10px] text-muted">{p.desc}</p>
                   )}
@@ -760,7 +836,7 @@ export const RoutingPage: React.FC = () => {
 
         {/* Human-Friendly Explanation + Raw Go Reasoning */}
         {activeStep && (
-          <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 px-4 py-3 text-xs space-y-1.5">
+          <div className="rounded-xl border border-brand-border bg-brand-soft/60 px-4 py-3 text-xs space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold text-ink">In Simple Terms:</span>
               {activeStep.reasonCode && <Badge variant="cyan">{activeStep.reasonCode}</Badge>}
@@ -800,7 +876,7 @@ export const RoutingPage: React.FC = () => {
             exit={{ opacity: 0, height: 0 }}
             className="overflow-hidden"
           >
-            <Panel className="p-4 space-y-4 border-cyan-500/25">
+            <Panel className="p-4 space-y-4 border-brand-border">
               <SectionHeader
                 title="Demo & Lab Condition Simulator"
                 subtitle="Simulate hardware/network constraints or dispatch a test workload to demonstrate routing live"
@@ -809,7 +885,7 @@ export const RoutingPage: React.FC = () => {
                     type="button"
                     onClick={() => benchmarkMut.mutate()}
                     disabled={benchmarkMut.isPending}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 px-3 py-1.5 text-xs font-medium text-cyan-200 transition-colors"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-brand-border bg-brand-soft hover:bg-brand-hover/20 px-3 py-1.5 text-xs font-medium text-brand transition-colors"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     {benchmarkMut.isPending ? 'Benchmarking...' : 'Compare vs Fixed Baseline'}
@@ -839,9 +915,9 @@ export const RoutingPage: React.FC = () => {
                   </div>
 
                   {benchmark && (
-                    <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-3 space-y-1">
+                    <div className="rounded-xl border border-brand-border bg-brand-soft/60 p-3 space-y-1">
                       <div className="flex items-center justify-between">
-                        <span className="font-semibold text-cyan-200">
+                        <span className="font-semibold text-brand">
                           AI-ROUTE vs Fixed Baseline ({benchmark.baselineFixedPath})
                         </span>
                         <Badge variant={benchmark.adaptationObserved ? 'emerald' : 'default'}>
@@ -922,7 +998,7 @@ export const RoutingPage: React.FC = () => {
                     type="button"
                     disabled={executeMut.isPending}
                     onClick={() => executeMut.mutate()}
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-45 py-1.5 font-medium text-white"
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-45 py-1.5 font-medium text-white"
                   >
                     <Play className="w-3.5 h-3.5" />
                     {executeMut.isPending ? 'Routing...' : 'Route & Execute Test Request'}
@@ -961,7 +1037,7 @@ export const RoutingPage: React.FC = () => {
                   className={cn(
                     'rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors border',
                     streamFilter === tab.id
-                      ? 'border-violet-500/40 bg-violet-500/15 text-ink'
+                      ? 'border-brand-border bg-brand-soft text-ink'
                       : 'border-border bg-elevated/50 text-muted hover:text-ink'
                   )}
                 >
@@ -999,7 +1075,7 @@ export const RoutingPage: React.FC = () => {
                   className={cn(
                     'w-full text-left rounded-xl border px-3.5 py-3 transition-all flex items-start justify-between gap-3',
                     isSelected
-                      ? 'border-violet-500/55 bg-violet-500/10'
+                      ? 'border-brand bg-brand-soft'
                       : 'border-border bg-elevated/40 hover:bg-elevated/75'
                   )}
                 >
@@ -1017,7 +1093,7 @@ export const RoutingPage: React.FC = () => {
                         )}
                         {item.fallbackUsed && <Badge variant="amber">FALLBACK</Badge>}
                         {item.providerOrModel && (
-                          <span className="text-[10px] font-mono text-cyan-300">{item.providerOrModel}</span>
+                          <span className="text-[10px] font-mono text-brand">{item.providerOrModel}</span>
                         )}
                       </div>
                       <p className="text-[11px] text-ink/85">{buildPlainStory(item)}</p>
@@ -1037,6 +1113,8 @@ export const RoutingPage: React.FC = () => {
           </div>
         )}
       </Panel>
+      </div>
+      )}
     </motion.div>
   );
 };

@@ -77,12 +77,12 @@ class ExecutionAdapterUnitTest {
     }
 
     @Test
-    void testSimulatedCloudAdapter_Execution() {
-        Object result = dispatcher.dispatch(ExecutionPath.SIMULATED_CLOUD, WorkloadType.SPEECH_TO_TEXT, Map.of());
-        assertNotNull(result);
-        assertTrue(result instanceof Map);
-        Map<?, ?> map = (Map<?, ?>) result;
-        assertEquals("COMPLETED_SIMULATED_CLOUD", map.get("status"));
+    void testSimulatedCloudAdapter_BlockedInStrictOfflineMode() {
+        org.springframework.web.server.ResponseStatusException ex = assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> dispatcher.dispatch(ExecutionPath.SIMULATED_CLOUD, WorkloadType.SPEECH_TO_TEXT, Map.of())
+        );
+        assertEquals(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, ex.getStatusCode());
     }
 
     @Test

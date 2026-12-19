@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/Vibinchandar2299/Viva-Proctoring/internal/adaptive"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/cache"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/config"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/feasibility"
@@ -15,6 +16,7 @@ import (
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/paths"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/quota"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/resources"
+	"github.com/Vibinchandar2299/Viva-Proctoring/internal/scheduler"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/scoring"
 )
 
@@ -30,6 +32,31 @@ type Engine struct {
 	networkMgr  *network.NetworkManager
 	quotaMgr    *quota.QuotaManager
 	tracker     *metrics.Tracker
+	profiler    *adaptive.Profiler
+	sched       *scheduler.Scheduler
+}
+
+// SetProfiler attaches an adaptive performance profiler to the engine and scorer.
+func (e *Engine) SetProfiler(p *adaptive.Profiler) {
+	e.profiler = p
+	if e.scorer != nil {
+		e.scorer.SetProfiler(p)
+	}
+}
+
+// GetProfiler returns the adaptive performance profiler.
+func (e *Engine) GetProfiler() *adaptive.Profiler {
+	return e.profiler
+}
+
+// SetScheduler attaches a fair execution scheduler to the engine.
+func (e *Engine) SetScheduler(s *scheduler.Scheduler) {
+	e.sched = s
+}
+
+// GetScheduler returns the fair execution scheduler.
+func (e *Engine) GetScheduler() *scheduler.Scheduler {
+	return e.sched
 }
 
 // NewEngine creates and wires all components of the routing engine
@@ -115,6 +142,26 @@ func (e *Engine) Route(ctx context.Context, req *RouteRequest) (*RouteResponse, 
 		estCost = prof.EstimatedCost
 	}
 
+	selectedBreakdown := scores[selectedPath]
+	predictedLatencyMs := baseLatencyMs
+	if selectedBreakdown.PredictedLatencyMs > 0 {
+		predictedLatencyMs = selectedBreakdown.PredictedLatencyMs
+	}
+	predictedMemoryMb := adaptive.DefaultMemoryEstimatesMb[req.WorkloadType]
+	if predictedMemoryMb <= 0 {
+		predictedMemoryMb = 512
+	}
+	if e.profiler != nil {
+		if estMem, ok := e.profiler.EstimateMemoryMb(req.WorkloadType, selectedPath); ok {
+			predictedMemoryMb = estMem
+		} else if estMem > 0 {
+			predictedMemoryMb = estMem
+		}
+		if selectedBreakdown.AdaptiveInfluenced {
+			e.profiler.MarkInfluenced(req.WorkloadType, selectedPath, "")
+		}
+	}
+
 	// 7. Reasoning Generator & Audit Metadata
 	reasoning := GenerateReasoning(
 		selectedPath,
@@ -158,7 +205,7 @@ func (e *Engine) Route(ctx context.Context, req *RouteRequest) (*RouteResponse, 
 		if selectedPath == config.PathCloudAPI {
 			e.quotaMgr.ConsumeQuota()
 		}
-		measuredLatency = math.Round((baseLatencyMs+routingLatencyMs)*10) / 10
+		measuredLatency = math.Round((predictedLatencyMs+routingLatencyMs)*10) / 10
 	}
 
 	// Determine if this was an adaptation event (e.g. high pressure forced a shift away from higher capability)
@@ -185,9 +232,11 @@ func (e *Engine) Route(ctx context.Context, req *RouteRequest) (*RouteResponse, 
 		PrivacyRestricted: eval.PrivacyRestricted,
 		FallbackUsed:      fallbackUsed,
 		ProviderOrModel:   providerOrModel,
-		RoutingLatencyMs:  routingLatencyMs,
-		LatencyMs:         measuredLatency,
-		EstimatedCost:     estCost,
+		RoutingLatencyMs:   routingLatencyMs,
+		LatencyMs:          measuredLatency,
+		PredictedLatencyMs: math.Round(predictedLatencyMs*100) / 100,
+		AdaptiveInfluenced: selectedBreakdown.AdaptiveInfluenced,
+		EstimatedCost:      estCost,
 		CacheHit:          eval.CacheHit || selectedPath == config.PathCache,
 		IsAdaptation:      isAdaptation,
 		Timestamp:         timestamp,
@@ -208,24 +257,30 @@ func (e *Engine) Route(ctx context.Context, req *RouteRequest) (*RouteResponse, 
 	)
 
 	return &RouteResponse{
-		RequestID:         req.RequestID,
-		SelectedPath:      selectedPath,
-		Reasoning:         reasoning,
-		ReasonCode:        reasonCode,
-		PrivacyRestricted: eval.PrivacyRestricted,
-		FallbackUsed:      fallbackUsed,
-		ProviderOrModel:   providerOrModel,
-		RoutingLatencyMs:  routingLatencyMs,
-		LatencyMs:         measuredLatency,
-		EstimatedCost:     estCost,
-		ResourceState:     resState,
-		Scores:            metrics.ScoreMap(scores),
-		ScoreDetails:      scores,
-		FeasiblePaths:     metrics.FeasibleKeys(eval.FeasiblePaths),
-		InfeasiblePaths:   eval.InfeasiblePaths,
-		CacheHit:          eval.CacheHit || selectedPath == config.PathCache,
-		ExecutionResult:   execResult,
-		Timestamp:         timestamp,
+		RequestID:           req.RequestID,
+		SelectedPath:        selectedPath,
+		Reasoning:           reasoning,
+		ReasonCode:          reasonCode,
+		PrivacyRestricted:   eval.PrivacyRestricted,
+		FallbackUsed:        fallbackUsed,
+		ProviderOrModel:     providerOrModel,
+		RoutingLatencyMs:    routingLatencyMs,
+		LatencyMs:           measuredLatency,
+		PredictedLatencyMs:  math.Round(predictedLatencyMs*100) / 100,
+		PredictedMemoryMb:   math.Round(predictedMemoryMb*100) / 100,
+		AdaptiveInfluenced:  selectedBreakdown.AdaptiveInfluenced,
+		AdaptiveMaturity:    selectedBreakdown.AdaptiveMaturity,
+		AdaptiveSampleCount: selectedBreakdown.AdaptiveSampleCount,
+		StrictOfflineMode:   e.cfg.StrictOfflineMode,
+		EstimatedCost:       estCost,
+		ResourceState:       resState,
+		Scores:              metrics.ScoreMap(scores),
+		ScoreDetails:        scores,
+		FeasiblePaths:       metrics.FeasibleKeys(eval.FeasiblePaths),
+		InfeasiblePaths:     eval.InfeasiblePaths,
+		CacheHit:            eval.CacheHit || selectedPath == config.PathCache,
+		ExecutionResult:     execResult,
+		Timestamp:           timestamp,
 	}, nil
 }
 

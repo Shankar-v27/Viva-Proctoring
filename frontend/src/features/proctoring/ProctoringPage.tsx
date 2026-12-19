@@ -244,7 +244,7 @@ export const ProctoringPage: React.FC = () => {
               type="button"
               disabled={!activeSid || (!imageFile && !isBrowserIntegrityEvent) || analyzeMut.isPending}
               onClick={() => analyzeMut.mutate()}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-45 py-2.5 text-xs font-medium text-white transition-colors"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-45 py-2.5 text-xs font-medium text-white transition-colors"
             >
               <Upload className="w-3.5 h-3.5" />
               {analyzeMut.isPending
@@ -256,7 +256,7 @@ export const ProctoringPage: React.FC = () => {
           </div>
 
           {latestAnalysis && (
-            <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-3.5 space-y-2 text-xs">
+            <div className="rounded-xl border border-brand-border bg-brand-soft/60 p-3.5 space-y-2 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-ink">Vision Result</span>
                 <PathBadge path={latestAnalysis.routingPath} />
@@ -282,11 +282,11 @@ export const ProctoringPage: React.FC = () => {
                   {(latestVision.detectedObjects ?? []).length > 0 && (
                     <div className="col-span-2">
                       <span className="text-muted">Detected objects:</span>{' '}
-                      <strong className="text-amber-300">{latestVision.detectedObjects?.join(', ')}</strong>
+                      <strong className="text-state-warning">{latestVision.detectedObjects?.join(', ')}</strong>
                     </div>
                   )}
                   {latestVision.reason && (
-                    <div className="col-span-2 text-amber-300">Reason: {latestVision.reason}</div>
+                    <div className="col-span-2 text-state-warning">Reason: {latestVision.reason}</div>
                   )}
                 </div>
               )}
@@ -321,7 +321,7 @@ export const ProctoringPage: React.FC = () => {
                   onClick={() => setEventFilter(tab.id)}
                   className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
                     eventFilter === tab.id
-                      ? 'border-violet-500/40 bg-violet-500/15 text-violet-200'
+                      ? 'border-brand-border bg-brand-soft text-brand'
                       : 'border-border bg-elevated/60 text-muted hover:text-ink'
                   }`}
                 >
@@ -362,11 +362,11 @@ export const ProctoringPage: React.FC = () => {
                       />
                     </div>
                   ) : (
-                    <div className="h-24 bg-amber-500/5 border-b border-border flex flex-col items-center justify-center gap-1 text-[11px] text-amber-200/80 px-3 text-center">
+                    <div className="h-24 bg-state-warning-bg border-b border-border flex flex-col items-center justify-center gap-1 text-[11px] text-state-warning/80 px-3 text-center">
                       {ev.eventType === 'FULLSCREEN_EXIT' ? (
-                        <Maximize2 className="w-5 h-5 text-amber-300" />
+                        <Maximize2 className="w-5 h-5 text-state-warning" />
                       ) : (
-                        <AlertTriangle className="w-5 h-5 text-amber-300" />
+                        <AlertTriangle className="w-5 h-5 text-state-warning" />
                       )}
                       <span>
                         {ev.eventType === 'FULLSCREEN_EXIT'
@@ -385,7 +385,7 @@ export const ProctoringPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => openClipPreview(ev.clipEvidenceId!, `${ev.description} (Video Clip)`)}
-                            className="inline-flex items-center gap-1 rounded border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[10px] text-violet-200 hover:bg-violet-500/20"
+                            className="inline-flex items-center gap-1 rounded border border-brand-border bg-brand-soft px-1.5 py-0.5 text-[10px] text-brand hover:bg-brand-hover/20"
                           >
                             <Video className="w-2.5 h-2.5" />
                             Clip
@@ -409,7 +409,7 @@ export const ProctoringPage: React.FC = () => {
 
       {modalMedia && (
         <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-ink/40 flex items-center justify-center p-4"
           onClick={() => setModalMedia(null)}
         >
           <div

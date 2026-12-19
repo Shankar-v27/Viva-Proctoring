@@ -117,4 +117,16 @@ public class RoutingDashboardController {
         goRouterClient.clearCache();
         return ResponseEntity.ok(Map.of("status", "CACHE_CLEARED"));
     }
+
+    @GetMapping("/adaptive/profiles")
+    @Operation(summary = "Get adaptive routing performance profiles", description = "Returns EWMA latency, P50/P95, reliability, and memory calibration profiles (management-only)")
+    public ResponseEntity<Map<String, Object>> getAdaptiveProfiles() {
+        return ResponseEntity.ok(goRouterClient.getAdaptiveProfiles());
+    }
+
+    @GetMapping("/admission/status")
+    @Operation(summary = "Get fair scheduler and admission status", description = "Returns live concurrency, queue depth, memory reservation, and per-session fairness metrics (management-only)")
+    public ResponseEntity<Map<String, Object>> getAdmissionStatus() {
+        return ResponseEntity.ok(goRouterClient.getAdmissionStatus());
+    }
 }

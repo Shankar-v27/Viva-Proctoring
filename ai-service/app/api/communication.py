@@ -5,6 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends, Request
 
 from app.core.config import Settings, get_settings
+from app.core.executor import run_bounded
 from app.core.logging import get_logger, log_inference
 from app.models.requests import CommunicationAnalysisRequest
 from app.models.responses import CommunicationAnalysisResponse
@@ -33,7 +34,8 @@ async def analyze_communication(
         if payload.speakingDurationMs is not None
         else payload.durationMs
     )
-    result = service.analyze(
+    result = await run_bounded(
+        service.analyze,
         transcript=payload.transcript,
         speaking_duration_ms=duration_ms,
         segments=payload.segments,

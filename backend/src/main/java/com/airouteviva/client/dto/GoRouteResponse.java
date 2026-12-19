@@ -15,6 +15,12 @@ public class GoRouteResponse {
     private String providerOrModel;
     private Double routingLatencyMs;
     private Double latencyMs;
+    private Double predictedLatencyMs;
+    private Double predictedMemoryMb;
+    private Boolean adaptiveInfluenced;
+    private String adaptiveMaturity;
+    private Integer adaptiveSampleCount;
+    private Boolean strictOfflineMode;
     private Double estimatedCost;
     private GoResourceState resourceState;
     private Map<String, Double> scores;
@@ -99,6 +105,19 @@ public class GoRouteResponse {
     public void setLatencyMs(Double latencyMs) {
         this.latencyMs = latencyMs;
     }
+
+    public Double getPredictedLatencyMs() { return predictedLatencyMs; }
+    public void setPredictedLatencyMs(Double predictedLatencyMs) { this.predictedLatencyMs = predictedLatencyMs; }
+    public Double getPredictedMemoryMb() { return predictedMemoryMb; }
+    public void setPredictedMemoryMb(Double predictedMemoryMb) { this.predictedMemoryMb = predictedMemoryMb; }
+    public Boolean getAdaptiveInfluenced() { return adaptiveInfluenced; }
+    public void setAdaptiveInfluenced(Boolean adaptiveInfluenced) { this.adaptiveInfluenced = adaptiveInfluenced; }
+    public String getAdaptiveMaturity() { return adaptiveMaturity; }
+    public void setAdaptiveMaturity(String adaptiveMaturity) { this.adaptiveMaturity = adaptiveMaturity; }
+    public Integer getAdaptiveSampleCount() { return adaptiveSampleCount; }
+    public void setAdaptiveSampleCount(Integer adaptiveSampleCount) { this.adaptiveSampleCount = adaptiveSampleCount; }
+    public Boolean getStrictOfflineMode() { return strictOfflineMode; }
+    public void setStrictOfflineMode(Boolean strictOfflineMode) { this.strictOfflineMode = strictOfflineMode; }
 
     public Double getEstimatedCost() {
         return estimatedCost;

@@ -1,5 +1,5 @@
 import React from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { FileCheck2, GraduationCap, LayoutList, LogOut, Moon, Shield, Sun } from 'lucide-react';
 import { useAuth } from '@/lib/auth/AuthContext';
 import { useTheme } from '@/hooks/useTheme';
@@ -10,6 +10,8 @@ export const StudentShell: React.FC = () => {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
+  const isExamActive = location.pathname.startsWith('/student/viva/');
 
   const handleLogout = async () => {
     await logout();
@@ -18,70 +20,72 @@ export const StudentShell: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-canvas text-ink">
-      <header className="h-14 sticky top-0 z-20 border-b border-border bg-surface/90 backdrop-blur-md px-4 lg:px-8 flex items-center justify-between gap-4 no-print">
-        <div className="flex items-center gap-6">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center">
-              <GraduationCap className="w-4 h-4 text-cyan-300" />
+      <header className="h-[60px] sticky top-0 z-20 border-b border-border bg-surface px-4 lg:px-6 flex items-center justify-between gap-3 no-print">
+        <div className="flex items-center gap-6 min-w-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="h-8 w-8 rounded-md bg-brand text-white flex items-center justify-center">
+              <GraduationCap className="w-4 h-4" />
             </div>
-            <div>
-              <p className="text-xs font-bold tracking-wide text-ink">AI-ROUTE VIVA</p>
-              <p className="text-[10px] text-muted">Student Examination Portal</p>
+            <div className="leading-tight">
+              <p className="text-[13px] font-semibold tracking-tight text-ink">AI-ROUTE VIVA</p>
+              <p className="text-[11px] text-muted hidden sm:block">Student Examination Portal</p>
             </div>
           </div>
 
-          <nav className="flex items-center gap-1.5">
+          <nav className="hidden md:flex items-center gap-1" aria-label="Student navigation">
             <NavLink
               to="/student/dashboard"
               className={({ isActive }) =>
                 cn(
-                  'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
-                  isActive ? 'bg-cyan-500/15 text-ink border border-cyan-400/30' : 'text-muted hover:text-ink hover:bg-subtle'
+                  'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors',
+                  isActive ? 'bg-brand-soft text-brand' : 'text-ink-secondary hover:text-ink hover:bg-subtle'
                 )
               }
             >
-              <LayoutList className="w-3.5 h-3.5" />
+              <LayoutList className="w-4 h-4" />
               My Viva Sessions
             </NavLink>
             <NavLink
               to="/student/results"
               className={({ isActive }) =>
                 cn(
-                  'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
-                  isActive ? 'bg-cyan-500/15 text-ink border border-cyan-400/30' : 'text-muted hover:text-ink hover:bg-subtle'
+                  'flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors',
+                  isActive ? 'bg-brand-soft text-brand' : 'text-ink-secondary hover:text-ink hover:bg-subtle'
                 )
               }
             >
-              <FileCheck2 className="w-3.5 h-3.5" />
+              <FileCheck2 className="w-4 h-4" />
               My Results
             </NavLink>
           </nav>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <Badge variant="emerald" className="hidden sm:inline-flex">
-            <Shield className="w-3 h-3 mr-1" />
+        <div className="flex items-center gap-2 shrink-0">
+          <Badge variant="success" className="hidden sm:inline-flex">
+            <Shield className="w-3 h-3" />
             Local Proctoring
           </Badge>
 
           <button
             type="button"
             onClick={toggleTheme}
-            className="p-2 rounded-lg border border-border bg-elevated text-muted hover:text-ink transition-colors"
+            className="h-8 w-8 flex items-center justify-center rounded-md border border-border bg-surface text-ink-secondary hover:bg-subtle hover:text-ink transition-colors"
             aria-label="Toggle color theme"
           >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
           </button>
 
-          <div className="flex items-center gap-2 rounded-lg border border-border bg-elevated px-2.5 py-1.5 text-xs">
-            <span className="font-medium text-ink">{user?.fullName || user?.username}</span>
-            {user?.studentId && <Badge variant="cyan">{user.studentId}</Badge>}
+          <div className="flex items-center gap-2 h-8 rounded-md border border-border bg-surface px-2.5 text-xs">
+            <span className="font-medium text-ink max-w-[110px] truncate hidden sm:inline">
+              {user?.fullName || user?.username}
+            </span>
+            {user?.studentId && <Badge variant="brand">{user.studentId}</Badge>}
             <button
               type="button"
               onClick={handleLogout}
               title="Sign out"
               aria-label="Sign out"
-              className="ml-1 text-muted hover:text-rose-300 transition-colors"
+              className="p-0.5 text-muted hover:text-state-critical transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>
@@ -89,9 +93,42 @@ export const StudentShell: React.FC = () => {
         </div>
       </header>
 
-      <main className="flex-1 p-4 lg:p-6 max-w-6xl w-full mx-auto">
+      <main className={cn('flex-1 p-4 sm:p-6 max-w-6xl w-full mx-auto min-w-0', !isExamActive && 'pb-20 md:pb-6')}>
         <Outlet />
       </main>
+
+      {/* Mobile bottom navigation for Student Portal (hidden during active exam) */}
+      {!isExamActive && (
+        <nav
+          aria-label="Mobile student navigation"
+          className="md:hidden fixed bottom-0 inset-x-0 z-20 border-t border-border bg-surface grid grid-cols-2 no-print"
+        >
+          <NavLink
+            to="/student/dashboard"
+            className={({ isActive }) =>
+              cn(
+                'flex flex-col items-center justify-center py-2.5 text-[11px] font-medium gap-1 transition-colors',
+                isActive ? 'text-brand bg-brand-soft/60' : 'text-muted'
+              )
+            }
+          >
+            <LayoutList className="w-4 h-4" />
+            <span>Sessions</span>
+          </NavLink>
+          <NavLink
+            to="/student/results"
+            className={({ isActive }) =>
+              cn(
+                'flex flex-col items-center justify-center py-2.5 text-[11px] font-medium gap-1 transition-colors',
+                isActive ? 'text-brand bg-brand-soft/60' : 'text-muted'
+              )
+            }
+          >
+            <FileCheck2 className="w-4 h-4" />
+            <span>Results</span>
+          </NavLink>
+        </nav>
+      )}
     </div>
   );
 };

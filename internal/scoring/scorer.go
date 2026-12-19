@@ -3,6 +3,7 @@ package scoring
 import (
 	"math"
 
+	"github.com/Vibinchandar2299/Viva-Proctoring/internal/adaptive"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/config"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/paths"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/resources"
@@ -10,18 +11,24 @@ import (
 
 // ScoreBreakdown details the components of a path's final score
 type ScoreBreakdown struct {
-	TotalScore       float64               `json:"totalScore"`
-	ResourceScore    float64               `json:"resourceScore"`
-	LatencyScore     float64               `json:"latencyScore"`
-	CostScore        float64               `json:"costScore"`
-	CapabilityScore  float64               `json:"capabilityScore"`
-	PriorityFitScore float64               `json:"priorityFitScore"`
-	AppliedWeights   config.ScoringWeights `json:"appliedWeights"`
+	TotalScore          float64               `json:"totalScore"`
+	ResourceScore       float64               `json:"resourceScore"`
+	LatencyScore        float64               `json:"latencyScore"`
+	CostScore           float64               `json:"costScore"`
+	CapabilityScore     float64               `json:"capabilityScore"`
+	PriorityFitScore    float64               `json:"priorityFitScore"`
+	ReliabilityFactor   float64               `json:"reliabilityFactor"`
+	PredictedLatencyMs  float64               `json:"predictedLatencyMs"`
+	AdaptiveInfluenced  bool                  `json:"adaptiveInfluenced"`
+	AdaptiveSampleCount int                   `json:"adaptiveSampleCount"`
+	AdaptiveMaturity    string                `json:"adaptiveMaturity,omitempty"`
+	AppliedWeights      config.ScoringWeights `json:"appliedWeights"`
 }
 
 // Scorer calculates multi-objective utility scores for feasible paths
 type Scorer struct {
-	cfg *config.Config
+	cfg      *config.Config
+	profiler *adaptive.Profiler
 }
 
 // NewScorer creates a new Scorer
@@ -29,6 +36,11 @@ func NewScorer(cfg *config.Config) *Scorer {
 	return &Scorer{
 		cfg: cfg,
 	}
+}
+
+// SetProfiler attaches an adaptive performance profiler for closed-loop calibration.
+func (s *Scorer) SetProfiler(p *adaptive.Profiler) {
+	s.profiler = p
 }
 
 // ScorePaths computes multi-objective scores for all feasible candidate paths
@@ -64,6 +76,27 @@ func (s *Scorer) ScorePaths(
 		costScore := s.calculateCostScore(pathType, profile)
 		capScore := s.calculateCapabilityScore(pathType, profile, complexity)
 		prioScore := s.calculatePriorityFitScore(pathType, profile, priority)
+		reliabilityFactor := 1.0
+		predictedLatencyMs := profile.BaseLatencyMs
+		adaptiveInfluenced := false
+		adaptiveSamples := 0
+		adaptiveMaturity := string(adaptive.MaturityColdStart)
+
+		// Closed-loop adaptive calibration (never overrides feasibility/privacy/offline filters)
+		if s.profiler != nil {
+			est := s.profiler.LookupEstimate(workloadType, pathType, "", profile.BaseLatencyMs)
+			adaptiveSamples = est.SampleCount
+			adaptiveMaturity = string(est.Maturity)
+			predictedLatencyMs = est.EstimatedLatencyMs
+			if est.Influenced {
+				adaptiveInfluenced = true
+				// Recompute latency score smoothly from blended learned vs baseline latency
+				latScore = adaptiveLatencyScore(latScore, profile.BaseLatencyMs, est.EstimatedLatencyMs)
+				// Reliability factor gently penalizes paths with repeated recent failures
+				// Bound within [0.55, 1.0] so a single blip cannot permanently kill a path
+				reliabilityFactor = math.Max(0.55, math.Min(1.0, 0.55+0.45*est.SuccessRate))
+			}
+		}
 
 		total := (resScore * weights.WeightResource) +
 			(latScore * weights.WeightLatency) +
@@ -71,17 +104,23 @@ func (s *Scorer) ScorePaths(
 			(capScore * weights.WeightCapability) +
 			(prioScore * weights.WeightPriority)
 
+		total *= reliabilityFactor
 		// Round to 1 decimal place
 		total = math.Round(total*10) / 10
 
 		scores[pathType] = ScoreBreakdown{
-			TotalScore:       total,
-			ResourceScore:    math.Round(resScore*10) / 10,
-			LatencyScore:     math.Round(latScore*10) / 10,
-			CostScore:        math.Round(costScore*10) / 10,
-			CapabilityScore:  math.Round(capScore*10) / 10,
-			PriorityFitScore: math.Round(prioScore*10) / 10,
-			AppliedWeights:   weights,
+			TotalScore:          total,
+			ResourceScore:       math.Round(resScore*10) / 10,
+			LatencyScore:        math.Round(latScore*10) / 10,
+			CostScore:           math.Round(costScore*10) / 10,
+			CapabilityScore:     math.Round(capScore*10) / 10,
+			PriorityFitScore:    math.Round(prioScore*10) / 10,
+			ReliabilityFactor:   math.Round(reliabilityFactor*1000) / 1000,
+			PredictedLatencyMs:  math.Round(predictedLatencyMs*100) / 100,
+			AdaptiveInfluenced:  adaptiveInfluenced,
+			AdaptiveSampleCount: adaptiveSamples,
+			AdaptiveMaturity:    adaptiveMaturity,
+			AppliedWeights:      weights,
 		}
 	}
 
@@ -117,6 +156,23 @@ func (s *Scorer) computeDynamicWeights(priority config.PriorityLevel, complexity
 		w.WeightPriority -= 0.05
 	}
 
+	// Floor negative weights at 0.0 before normalizing sum to 1.0
+	if w.WeightResource < 0 {
+		w.WeightResource = 0
+	}
+	if w.WeightLatency < 0 {
+		w.WeightLatency = 0
+	}
+	if w.WeightCost < 0 {
+		w.WeightCost = 0
+	}
+	if w.WeightCapability < 0 {
+		w.WeightCapability = 0
+	}
+	if w.WeightPriority < 0 {
+		w.WeightPriority = 0
+	}
+
 	// Normalize sum of weights to 1.0
 	sum := w.WeightResource + w.WeightLatency + w.WeightCost + w.WeightCapability + w.WeightPriority
 	if sum > 0 {
@@ -128,6 +184,26 @@ func (s *Scorer) computeDynamicWeights(priority config.PriorityLevel, complexity
 	}
 
 	return w
+}
+
+// adaptiveLatencyScore maps blended latency relative to base latency into [15, 100].
+// Faster-than-estimated paths gain latency score; slower-than-estimated paths lose score smoothly.
+func adaptiveLatencyScore(baseScore, baseLatencyMs, estimatedLatencyMs float64) float64 {
+	if baseLatencyMs <= 0 || estimatedLatencyMs <= 0 {
+		return baseScore
+	}
+	// Log-ratio adjustment prevents wild swings from extreme values while allowing
+	// a 3x slowdown to meaningfully re-rank competing local paths.
+	ratio := baseLatencyMs / estimatedLatencyMs
+	delta := math.Log2(ratio) * 18.0
+	adjusted := baseScore + delta
+	if adjusted < 15.0 {
+		return 15.0
+	}
+	if adjusted > 100.0 {
+		return 100.0
+	}
+	return adjusted
 }
 
 func (s *Scorer) calculateResourceScore(
@@ -300,6 +376,15 @@ func (s *Scorer) calculatePriorityFitScore(
 		}
 		if pathType == config.PathLightweightLocal {
 			return 88.0
+		}
+		if pathType == config.PathLocalModel {
+			return 86.0
+		}
+		if pathType == config.PathCloudAPI {
+			return 88.0
+		}
+		if pathType == config.PathSimulatedCloud {
+			return 75.0
 		}
 		return 35.0
 	}

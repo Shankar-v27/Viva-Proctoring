@@ -93,7 +93,7 @@ export const SessionsPage: React.FC = () => {
         <button
           type="button"
           onClick={() => setModalOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white px-3.5 py-2 text-xs font-medium transition-colors"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-brand hover:bg-brand-hover text-white px-3.5 py-2 text-xs font-medium transition-colors"
         >
           <Plus className="w-4 h-4" />
           New Session
@@ -103,7 +103,7 @@ export const SessionsPage: React.FC = () => {
       {/* Honest documentation about list-all endpoint */}
       <div className="rounded-xl border border-border bg-surface/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
         <span className="text-muted">
-          Spring Boot exposes <code className="font-mono text-cyan-300">GET /api/viva/sessions/{'{sessionId}'}</code> (global{' '}
+          Spring Boot exposes <code className="font-mono text-brand">GET /api/viva/sessions/{'{sessionId}'}</code> (global{' '}
           <code className="font-mono">GET /api/viva/sessions</code> index pending). Attach an existing session ID or create a new one:
         </span>
         <form
@@ -117,7 +117,7 @@ export const SessionsPage: React.FC = () => {
             value={lookupId}
             onChange={(e) => setLookupId(e.target.value)}
             placeholder="Attach SES-XXXXXXXX..."
-            className="rounded-lg border border-border bg-elevated px-3 py-1.5 text-xs text-ink placeholder:text-muted focus:outline-none focus:border-cyan-500"
+            className="rounded-lg border border-border bg-elevated px-3 py-1.5 text-xs text-ink placeholder:text-muted focus:outline-none focus:border-brand"
           />
           <button
             type="submit"
@@ -157,7 +157,7 @@ export const SessionsPage: React.FC = () => {
                 className={cn(
                   'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
                   filter === tab.id
-                    ? 'bg-violet-500/15 text-ink border border-violet-500/30'
+                    ? 'bg-brand-soft text-ink border border-brand-border'
                     : 'text-muted hover:text-ink hover:bg-subtle border border-transparent'
                 )}
               >
@@ -172,7 +172,7 @@ export const SessionsPage: React.FC = () => {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search session, student, topic..."
-              className="w-full rounded-lg border border-border bg-elevated pl-8 pr-3 py-1.5 text-xs text-ink placeholder:text-muted focus:outline-none focus:border-violet-500"
+              className="w-full rounded-lg border border-border bg-elevated pl-8 pr-3 py-1.5 text-xs text-ink placeholder:text-muted focus:outline-none focus:border-brand"
             />
           </div>
         </div>
@@ -240,7 +240,7 @@ export const SessionsPage: React.FC = () => {
                           {s.status === 'ACTIVE' && (
                             <Link
                               to={`/student/viva/${s.sessionId}`}
-                              className="inline-flex items-center gap-1 rounded-md bg-violet-600 hover:bg-violet-500 px-2.5 py-1 text-[11px] font-medium text-white"
+                              className="inline-flex items-center gap-1 rounded-md bg-brand hover:bg-brand-hover px-2.5 py-1 text-[11px] font-medium text-white"
                             >
                               <Video className="w-3 h-3" />
                               Exam Room
@@ -256,7 +256,7 @@ export const SessionsPage: React.FC = () => {
                           {s.status === 'COMPLETED' && (
                             <Link
                               to={`/management/reports/${s.sessionId}`}
-                              className="inline-flex items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/10 hover:bg-violet-500/20 px-2.5 py-1 text-[11px] font-medium text-violet-200"
+                              className="inline-flex items-center gap-1 rounded-md border border-brand-border bg-brand-soft hover:bg-brand-hover/20 px-2.5 py-1 text-[11px] font-medium text-brand"
                             >
                               <FileBarChart2 className="w-3 h-3" />
                               Report
@@ -266,7 +266,7 @@ export const SessionsPage: React.FC = () => {
                             type="button"
                             onClick={() => setDeleteTarget(s)}
                             aria-label={`Delete ${s.sessionId}`}
-                            className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2.5 py-1 text-[11px] font-medium text-rose-200 transition-colors"
+                            className="inline-flex items-center gap-1 rounded-md border border-state-critical-border bg-state-critical-bg hover:bg-rose-500/20 px-2.5 py-1 text-[11px] font-medium text-state-critical transition-colors"
                           >
                             <Trash2 className="w-3 h-3" />
                             Delete

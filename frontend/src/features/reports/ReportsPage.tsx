@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+﻿import React, { useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
@@ -141,7 +141,7 @@ export const ReportsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 px-3.5 py-2 text-xs font-medium text-white"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand hover:bg-brand-hover px-3.5 py-2 text-xs font-medium text-white"
               >
                 <Printer className="w-3.5 h-3.5" />
                 Print / Save PDF
@@ -190,7 +190,7 @@ export const ReportsPage: React.FC = () => {
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-4">
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xs text-cyan-300">
+                  <span className="font-mono text-xs text-brand">
                     {report.reportId} · {report.sessionId}
                   </span>
                   <Badge variant={proctoringSummary.verdict.variant}>

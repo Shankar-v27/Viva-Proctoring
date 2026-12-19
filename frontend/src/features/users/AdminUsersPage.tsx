@@ -4,7 +4,7 @@ import { Shield, UserCheck, UserPlus, UserX } from 'lucide-react';
 import { adminCreateUser, adminListUsers, adminUpdateUserStatus } from '@/lib/api/endpoints';
 import { extractErrorMessage } from '@/lib/api/client';
 import { useToast } from '@/hooks/useToast';
-import { Badge, Panel, SectionHeader } from '@/components/ui/Primitives';
+import { Badge, Button, PageHeader, Panel, SectionHeader } from '@/components/ui/Primitives';
 
 export const AdminUsersPage: React.FC = () => {
   const queryClient = useQueryClient();
@@ -48,14 +48,14 @@ export const AdminUsersPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-ink">User & Role Administration</h1>
-        <p className="text-xs text-muted mt-1">Administrator-only account provisioning and activation control.</p>
-      </div>
+      <PageHeader
+        title="User & Role Administration"
+        description="Administrator-only account provisioning and activation controls for staff and student accounts."
+      />
 
-      <div className="grid lg:grid-cols-3 gap-6">
-        <Panel className="p-5">
-          <SectionHeader title="Create Staff Account" subtitle="ADMIN or TEACHER access" />
+      <div className="grid lg:grid-cols-12 gap-5">
+        <Panel className="lg:col-span-4 p-5 h-fit">
+          <SectionHeader title="Create Staff Account" subtitle="ADMIN or TEACHER portal access" />
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -67,102 +67,122 @@ export const AdminUsersPage: React.FC = () => {
                 role,
               });
             }}
-            className="space-y-3 mt-4"
+            className="space-y-3.5 mt-4"
           >
-            <input
-              required
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="Username"
-              className="w-full rounded-lg border border-border bg-elevated px-3 py-2 text-xs text-ink"
-            />
-            <input
-              required
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="Full Name"
-              className="w-full rounded-lg border border-border bg-elevated px-3 py-2 text-xs text-ink"
-            />
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Email (optional)"
-              className="w-full rounded-lg border border-border bg-elevated px-3 py-2 text-xs text-ink"
-            />
-            <input
-              required
-              type="password"
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Password (min 6 chars)"
-              className="w-full rounded-lg border border-border bg-elevated px-3 py-2 text-xs text-ink"
-            />
-            <select
-              value={role}
-              onChange={(e) => setRole(e.target.value as 'TEACHER' | 'ADMIN')}
-              className="w-full rounded-lg border border-border bg-elevated px-3 py-2 text-xs text-ink"
-            >
-              <option value="TEACHER">TEACHER</option>
-              <option value="ADMIN">ADMIN</option>
-            </select>
-            <button
-              type="submit"
-              disabled={createMut.isPending}
-              className="w-full rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold py-2.5 flex items-center justify-center gap-1.5"
-            >
+            <div>
+              <label className="ui-label" htmlFor="new-user-username">Username</label>
+              <input
+                id="new-user-username"
+                required
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="e.g. prof.sharma"
+                className="ui-input"
+              />
+            </div>
+            <div>
+              <label className="ui-label" htmlFor="new-user-name">Full Name</label>
+              <input
+                id="new-user-name"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Full name"
+                className="ui-input"
+              />
+            </div>
+            <div>
+              <label className="ui-label" htmlFor="new-user-email">Email (optional)</label>
+              <input
+                id="new-user-email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@college.edu"
+                className="ui-input"
+              />
+            </div>
+            <div>
+              <label className="ui-label" htmlFor="new-user-password">Password</label>
+              <input
+                id="new-user-password"
+                required
+                type="password"
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Minimum 6 characters"
+                className="ui-input"
+              />
+            </div>
+            <div>
+              <label className="ui-label" htmlFor="new-user-role">Role</label>
+              <select
+                id="new-user-role"
+                value={role}
+                onChange={(e) => setRole(e.target.value as 'TEACHER' | 'ADMIN')}
+                className="ui-select w-full"
+              >
+                <option value="TEACHER">TEACHER</option>
+                <option value="ADMIN">ADMIN</option>
+              </select>
+            </div>
+            <Button type="submit" variant="primary" disabled={createMut.isPending} className="w-full">
               <UserPlus className="w-4 h-4" />
-              Create Management Account
-            </button>
+              {createMut.isPending ? 'Creating…' : 'Create Management Account'}
+            </Button>
           </form>
         </Panel>
 
-        <Panel className="lg:col-span-2 p-5">
-          <SectionHeader title={`Accounts (${users.length})`} subtitle="All management and student accounts" />
-          <div className="overflow-x-auto mt-3">
-            <table className="w-full text-xs text-left">
-              <thead className="text-muted border-b border-border">
+        <Panel className="lg:col-span-8 overflow-hidden">
+          <div className="p-5 pb-3 border-b border-border">
+            <SectionHeader title={`Accounts (${users.length})`} subtitle="All registered management and student accounts" />
+          </div>
+          <div className="ui-table-wrap">
+            <table className="ui-table">
+              <thead>
                 <tr>
-                  <th className="py-2 pr-3">Username</th>
-                  <th className="py-2 pr-3">Name</th>
-                  <th className="py-2 pr-3">Role</th>
-                  <th className="py-2 pr-3">Status</th>
-                  <th className="py-2 text-right">Action</th>
+                  <th>Username</th>
+                  <th>Name</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th className="text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border">
+              <tbody>
                 {users.map((u) => (
                   <tr key={u.userId}>
-                    <td className="py-2.5 pr-3 font-mono text-ink">{u.username}</td>
-                    <td className="py-2.5 pr-3 text-ink">{u.fullName}</td>
-                    <td className="py-2.5 pr-3">
-                      <Badge variant={u.role === 'ADMIN' ? 'violet' : u.role === 'TEACHER' ? 'cyan' : 'emerald'}>
-                        <Shield className="w-3 h-3 mr-1" />
+                    <td className="font-mono text-xs font-medium text-ink">{u.username}</td>
+                    <td className="text-ink">{u.fullName}</td>
+                    <td>
+                      <Badge variant={u.role === 'ADMIN' ? 'brand' : u.role === 'TEACHER' ? 'neutral' : 'success'}>
+                        <Shield className="w-3 h-3" />
                         {u.role}
                       </Badge>
                     </td>
-                    <td className="py-2.5 pr-3">
-                      <Badge variant={u.active ? 'emerald' : 'rose'}>
+                    <td>
+                      <Badge variant={u.active ? 'success' : 'critical'}>
                         {u.active ? 'Active' : 'Disabled'}
                       </Badge>
                     </td>
-                    <td className="py-2.5 text-right">
-                      <button
-                        type="button"
+                    <td className="text-right">
+                      <Button
+                        variant="secondary"
+                        size="sm"
                         onClick={() => statusMut.mutate({ userId: u.userId, active: !u.active })}
-                        className="inline-flex items-center gap-1 rounded-lg border border-border bg-elevated hover:bg-subtle px-2.5 py-1 text-[11px] text-ink"
                       >
                         {u.active ? (
                           <>
-                            <UserX className="w-3 h-3 text-rose-300" /> Disable
+                            <UserX className="w-3.5 h-3.5 text-state-critical" />
+                            Disable
                           </>
                         ) : (
                           <>
-                            <UserCheck className="w-3 h-3 text-emerald-300" /> Enable
+                            <UserCheck className="w-3.5 h-3.5 text-state-success" />
+                            Enable
                           </>
                         )}
-                      </button>
+                      </Button>
                     </td>
                   </tr>
                 ))}

@@ -69,6 +69,7 @@ type ResourceMonitor struct {
 	prevLinuxTotal uint64
 	prevLinuxIdle  uint64
 	stopChan       chan struct{}
+	stopOnce       sync.Once
 }
 
 // NewResourceMonitor initializes the monitor
@@ -116,9 +117,11 @@ func (rm *ResourceMonitor) Start(interval time.Duration) {
 	}()
 }
 
-// Stop terminates the background sampling loop
+// Stop terminates the background sampling loop safely (idempotent)
 func (rm *ResourceMonitor) Stop() {
-	close(rm.stopChan)
+	rm.stopOnce.Do(func() {
+		close(rm.stopChan)
+	})
 }
 
 // GetCurrentState returns the current resource metrics (override or live)
@@ -379,10 +382,12 @@ func (rm *ResourceMonitor) sampleWindowsCPU() float64 {
 	kernel := (uint64(kernelTime.HighDateTime) << 32) + uint64(kernelTime.LowDateTime)
 	user := (uint64(userTime.HighDateTime) << 32) + uint64(userTime.LowDateTime)
 
+	rm.mu.Lock()
 	if rm.prevIdleTime == 0 {
 		rm.prevIdleTime = idle
 		rm.prevKernelTime = kernel
 		rm.prevUserTime = user
+		rm.mu.Unlock()
 		return 15.0
 	}
 
@@ -393,6 +398,7 @@ func (rm *ResourceMonitor) sampleWindowsCPU() float64 {
 	rm.prevIdleTime = idle
 	rm.prevKernelTime = kernel
 	rm.prevUserTime = user
+	rm.mu.Unlock()
 
 	totalSystem := deltaKernel + deltaUser
 	if totalSystem == 0 {

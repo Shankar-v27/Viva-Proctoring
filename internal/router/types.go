@@ -26,9 +26,15 @@ type RouteResponse struct {
 	PrivacyRestricted  bool                                              `json:"privacyRestricted"`
 	FallbackUsed       bool                                              `json:"fallbackUsed"`
 	ProviderOrModel    string                                            `json:"providerOrModel,omitempty"`
-	RoutingLatencyMs   float64                                           `json:"routingLatencyMs"`
-	LatencyMs          float64                                           `json:"latencyMs"`
-	EstimatedCost      float64                                           `json:"estimatedCost"`
+	RoutingLatencyMs    float64                                           `json:"routingLatencyMs"`
+	LatencyMs           float64                                           `json:"latencyMs"`
+	PredictedLatencyMs  float64                                           `json:"predictedLatencyMs"`
+	PredictedMemoryMb   float64                                           `json:"predictedMemoryMb"`
+	AdaptiveInfluenced  bool                                              `json:"adaptiveInfluenced"`
+	AdaptiveMaturity    string                                            `json:"adaptiveMaturity,omitempty"`
+	AdaptiveSampleCount int                                               `json:"adaptiveSampleCount"`
+	StrictOfflineMode   bool                                              `json:"strictOfflineMode"`
+	EstimatedCost       float64                                           `json:"estimatedCost"`
 	ResourceState      resources.ResourceState                           `json:"resourceState"`
 	Scores             map[string]float64                                `json:"scores"`
 	ScoreDetails       map[config.ExecutionPathType]scoring.ScoreBreakdown `json:"scoreDetails,omitempty"`

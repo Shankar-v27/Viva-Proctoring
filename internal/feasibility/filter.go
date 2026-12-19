@@ -68,6 +68,12 @@ func (f *Filter) Evaluate(
 	cachedEntry, cacheHit := f.cache.Get(cacheKey)
 
 	for pathType, profile := range allPaths {
+		// Strict Offline Mode Guard: unconditionally disable external cloud paths in hackathon/offline execution
+		if f.cfg.StrictOfflineMode && (pathType == config.PathCloudAPI || pathType == config.PathSimulatedCloud) {
+			infeasible[pathType] = "Strict offline mode: external cloud execution is disabled"
+			continue
+		}
+
 		// Hard Privacy Policy: External cloud paths are strictly prohibited for ALL non-QUESTION_GENERATION workloads
 		if (pathType == config.PathCloudAPI || pathType == config.PathSimulatedCloud) && privacyRestricted {
 			infeasible[pathType] = fmt.Sprintf(

@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, Trash2, X } from 'lucide-react';
 
@@ -17,7 +17,7 @@ export const ConfirmDeleteSessionModal: React.FC<{
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-ink/40 flex items-center justify-center p-4"
           onClick={() => {
             if (!isDeleting) onCancel();
           }}
@@ -30,11 +30,11 @@ export const ConfirmDeleteSessionModal: React.FC<{
             role="dialog"
             aria-modal="true"
             aria-labelledby="delete-session-title"
-            className="w-full max-w-md rounded-2xl border border-border bg-surface p-6 shadow-2xl space-y-4"
+            className="w-full max-w-md rounded-2xl border border-border bg-surface p-6 shadow-dropdown space-y-4"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl border border-rose-500/30 bg-rose-500/10 flex items-center justify-center text-rose-400 shrink-0">
+                <div className="h-9 w-9 rounded-xl border border-state-critical-border bg-state-critical-bg flex items-center justify-center text-state-critical shrink-0">
                   <AlertTriangle className="w-4 h-4" />
                 </div>
                 <div>

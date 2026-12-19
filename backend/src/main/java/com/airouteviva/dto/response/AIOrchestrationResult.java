@@ -13,7 +13,12 @@ public class AIOrchestrationResult {
     private Object executionOutput;
     private GoRouteResponse rawGoResponse;
     private Double routingLatencyMs;
+    private Double queueWaitMs;
     private Double aiInferenceLatencyMs;
+    private Double totalLatencyMs;
+    private Double predictedLatencyMs;
+    private Boolean adaptiveInfluenced;
+    private String admissionStatus;
 
     public AIOrchestrationResult() {
     }
@@ -80,4 +85,15 @@ public class AIOrchestrationResult {
     public void setAiInferenceLatencyMs(Double aiInferenceLatencyMs) {
         this.aiInferenceLatencyMs = aiInferenceLatencyMs;
     }
+
+    public Double getQueueWaitMs() { return queueWaitMs; }
+    public void setQueueWaitMs(Double queueWaitMs) { this.queueWaitMs = queueWaitMs; }
+    public Double getTotalLatencyMs() { return totalLatencyMs; }
+    public void setTotalLatencyMs(Double totalLatencyMs) { this.totalLatencyMs = totalLatencyMs; }
+    public Double getPredictedLatencyMs() { return predictedLatencyMs; }
+    public void setPredictedLatencyMs(Double predictedLatencyMs) { this.predictedLatencyMs = predictedLatencyMs; }
+    public Boolean getAdaptiveInfluenced() { return adaptiveInfluenced; }
+    public void setAdaptiveInfluenced(Boolean adaptiveInfluenced) { this.adaptiveInfluenced = adaptiveInfluenced; }
+    public String getAdmissionStatus() { return admissionStatus; }
+    public void setAdmissionStatus(String admissionStatus) { this.admissionStatus = admissionStatus; }
 }

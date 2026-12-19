@@ -613,7 +613,12 @@ export interface AIOrchestrationResult {
   executionOutput: Record<string, unknown>;
   goRouteResponse?: GoRouteResponse;
   routingLatencyMs?: number | null;
+  queueWaitMs?: number | null;
   aiInferenceLatencyMs?: number | null;
+  totalLatencyMs?: number | null;
+  predictedLatencyMs?: number | null;
+  adaptiveInfluenced?: boolean | null;
+  admissionStatus?: string | null;
 }
 
 export interface CreateAIWorkloadRequest {
@@ -688,4 +693,99 @@ export interface PythonServiceInfo {
   models?: Record<string, unknown>;
   offlineMode?: boolean;
   status?: string;
+}
+
+export type AdaptiveMaturity =
+  | 'COLD_START'
+  | 'INSUFFICIENT_SAMPLES'
+  | 'WARM'
+  | 'MATURE';
+
+export interface AdaptivePerformanceProfile {
+  key: string;
+  workload_type: string;
+  selected_path: ExecutionPath;
+  model_identifier: string;
+  sample_count: number;
+  success_count: number;
+  failure_count: number;
+  recent_failure_count: number;
+  base_latency_ms: number;
+  ewma_latency_ms: number;
+  blended_latency_ms: number;
+  p50_latency_ms: number;
+  p95_latency_ms: number;
+  last_predicted_latency_ms: number;
+  observed_success_rate: number;
+  base_memory_mb: number;
+  ewma_memory_delta_mb: number;
+  estimated_memory_mb: number;
+  memory_sample_count: number;
+  blend_weight: number;
+  maturity: AdaptiveMaturity;
+  influenced_decisions: number;
+  simulated_sample_count: number;
+  last_failure_category?: string;
+  last_updated: string;
+}
+
+export interface AdaptiveProfilesSnapshot {
+  enabled: boolean;
+  total_feedback_events: number;
+  duplicate_events: number;
+  rejected_events: number;
+  profile_count: number;
+  ewma_alpha: number;
+  min_samples_for_blend: number;
+  mature_sample_count: number;
+  persistence_path?: string;
+  last_persisted_at?: string;
+  profiles: AdaptivePerformanceProfile[];
+}
+
+export type SchedulerPriorityTier = 'CRITICAL' | 'HIGH' | 'NORMAL' | 'LOW' | 'BACKGROUND';
+
+export interface SchedulerSessionMetrics {
+  session_reference: string;
+  active: number;
+  queued: number;
+  admitted: number;
+  completed: number;
+  rejected: number;
+  deferred: number;
+}
+
+export interface AdmissionStatusSnapshot {
+  enabled: boolean;
+  active_executions: number;
+  max_global_concurrency: number;
+  max_per_session: number;
+  queue_depth: number;
+  max_queue_depth: number;
+  managed_ram_budget_mb: number;
+  safety_reserve_ram_mb: number;
+  usable_managed_ram_mb: number;
+  real_available_ram_mb: number;
+  reserved_ram_mb: number;
+  remaining_allocatable_mb: number;
+  cpu_usage_pct: number;
+  gpu_available: boolean;
+  is_simulated_hardware: boolean;
+  queued_by_priority: Record<SchedulerPriorityTier, number>;
+  active_by_priority: Record<SchedulerPriorityTier, number>;
+  sessions: SchedulerSessionMetrics[];
+  total_admitted: number;
+  total_immediate_admits: number;
+  total_queued_admits: number;
+  total_deferred: number;
+  total_rejected: number;
+  total_expired: number;
+  total_released: number;
+  total_reaped_leases: number;
+  avg_queue_wait_ms: number;
+  p50_queue_wait_ms: number;
+  p95_queue_wait_ms: number;
+  fairness_ratio: number;
+  priority_aging_events: number;
+  timestamp: string;
 }

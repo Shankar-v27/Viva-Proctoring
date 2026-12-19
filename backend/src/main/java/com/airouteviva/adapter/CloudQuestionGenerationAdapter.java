@@ -28,6 +28,12 @@ public class CloudQuestionGenerationAdapter implements ExecutionAdapter {
 
     @Override
     public Object execute(WorkloadType workloadType, Object payload) {
+        if (cloudService.isStrictOfflineMode()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "Strict offline mode enabled: CLOUD_API execution is disabled"
+            );
+        }
         if (workloadType != WorkloadType.QUESTION_GENERATION) {
             throw new AccessDeniedException(
                     "Hard privacy policy violation: CLOUD_API is prohibited for workload " + workloadType

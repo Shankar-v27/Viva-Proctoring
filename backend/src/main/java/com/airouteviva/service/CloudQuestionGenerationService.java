@@ -41,6 +41,7 @@ public class CloudQuestionGenerationService {
     private final String geminiModel;
     private final String groqApiKey;
     private final String groqModel;
+    private final boolean strictOfflineMode;
 
     public CloudQuestionGenerationService(
             ObjectMapper objectMapper,
@@ -48,7 +49,8 @@ public class CloudQuestionGenerationService {
             @Value("${app.cloud-llm.gemini-api-key:}") String geminiApiKey,
             @Value("${app.cloud-llm.gemini-model:gemini-2.0-flash}") String geminiModel,
             @Value("${app.cloud-llm.groq-api-key:}") String groqApiKey,
-            @Value("${app.cloud-llm.groq-model:openai/gpt-oss-20b}") String groqModel
+            @Value("${app.cloud-llm.groq-model:openai/gpt-oss-20b}") String groqModel,
+            @Value("${app.strict-offline-mode:true}") boolean strictOfflineMode
     ) {
         this.objectMapper = objectMapper;
         SimpleClientHttpRequestFactory rf = new SimpleClientHttpRequestFactory();
@@ -60,9 +62,22 @@ public class CloudQuestionGenerationService {
         this.geminiModel = geminiModel != null && !geminiModel.isBlank() ? geminiModel.trim() : "gemini-2.0-flash";
         this.groqApiKey = groqApiKey != null ? groqApiKey.trim() : "";
         this.groqModel = groqModel != null && !groqModel.isBlank() ? groqModel.trim() : "openai/gpt-oss-20b";
+        this.strictOfflineMode = strictOfflineMode;
+    }
+
+    public boolean isStrictOfflineMode() {
+        return strictOfflineMode;
     }
 
     public CloudAvailability getAvailability() {
+        if (strictOfflineMode) {
+            return new CloudAvailability(
+                    false,
+                    "DISABLED_OFFLINE",
+                    null,
+                    "Strict offline mode enabled: external cloud APIs are unconditionally disabled"
+            );
+        }
         boolean hasGemini = !geminiApiKey.isEmpty();
         boolean hasGroq = !groqApiKey.isEmpty();
 
@@ -91,6 +106,12 @@ public class CloudQuestionGenerationService {
     }
 
     public Map<String, Object> generateQuestions(Map<String, Object> payload) {
+        if (strictOfflineMode) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "Strict offline mode enabled: external cloud API execution is disabled"
+            );
+        }
         CloudAvailability availability = getAvailability();
         if (!availability.configured()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, availability.reason());
