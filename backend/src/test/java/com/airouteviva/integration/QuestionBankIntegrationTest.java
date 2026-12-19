@@ -234,4 +234,114 @@ class QuestionBankIntegrationTest {
                 .andExpect(jsonPath("$.questions[0].expectedAnswer").doesNotExist())
                 .andExpect(jsonPath("$.questions[0].status").value("APPROVED"));
     }
+
+    @Test
+    void standaloneNumberedPdfWithCoverPageExtractsCleanQuestionsAndLevels() throws Exception {
+        String multiPageText = """
+                SYSTEM DESIGN • 100-QUESTION PRACTICE BANK
+                Page 1
+                SYSTEM DESIGN
+                100-Question Bank
+                A structured practice collection from foundational concepts to advanced distributed-system design
+                BEGINNER
+                30 questions
+                • Start with the beginner section and make sure you can explain each concept with a simple example.
+                SYSTEM DESIGN • 100-QUESTION PRACTICE BANK
+                Page 2
+                Beginner Level — 30 Questions
+                Foundations
+                001
+                What is system design, and how is it different from writing the code for an individual feature?
+                002
+                Explain the difference between functional requirements and non-functional requirements. Give two
+                examples of each.
+                Caching
+                003
+                What is cache expiration or TTL? Why is it important?
+                SYSTEM DESIGN • 100-QUESTION PRACTICE BANK
+                Page 4
+                Intermediate Level — 40 Questions
+                Capacity & Scaling
+                031
+                How do you estimate capacity and throughput for a read-heavy service?
+                """;
+
+        when(pythonAIClient.extractPdf(anyString(), any(), anyString())).thenReturn(Map.of(
+                "status", "EXTRACTED",
+                "extractionMethod", "PYMUPDF",
+                "pageCount", 7,
+                "scannedPdf", false,
+                "extractedText", multiPageText
+        ));
+
+        byte[] fakePdf = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF".getBytes(StandardCharsets.US_ASCII);
+        MockMultipartFile qPdf = new MockMultipartFile("file", "System_Design_100.pdf", "application/pdf", fakePdf);
+        MvcResult pdfRes = mockMvc.perform(multipart("/api/question-bank/pdfs")
+                        .file(qPdf)
+                        .param("subject", "System Design")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + teacherToken))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String docId = objectMapper.readTree(pdfRes.getResponse().getContentAsString()).get("docId").asText();
+
+        mockMvc.perform(post("/api/question-bank/pdfs/" + docId + "/import")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + teacherToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"autoApprove\":true}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.importedCount").value(4))
+                .andExpect(jsonPath("$.questions[0].questionText").value("What is system design, and how is it different from writing the code for an individual feature?"))
+                .andExpect(jsonPath("$.questions[0].topic").value("Foundations"))
+                .andExpect(jsonPath("$.questions[0].difficulty").value("EASY"))
+                .andExpect(jsonPath("$.questions[1].questionText").value("Explain the difference between functional requirements and non-functional requirements. Give two examples of each."))
+                .andExpect(jsonPath("$.questions[2].topic").value("Caching"))
+                .andExpect(jsonPath("$.questions[3].topic").value("Capacity & Scaling"))
+                .andExpect(jsonPath("$.questions[3].difficulty").value("MEDIUM"));
+    }
+
+    @Test
+    void enrichMissingAnswersRequiresManagementAndUpdatesImportedQuestions() throws Exception {
+        mockMvc.perform(post("/api/question-bank/enrich-answers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden());
+
+        MvcResult createdRes = mockMvc.perform(post("/api/question-bank/questions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + teacherToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"subject\":\"System Design\",\"topic\":\"Caching\",\"questionText\":\"What is cache invalidation?\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String qId = objectMapper.readTree(createdRes.getResponse().getContentAsString()).get("questionId").asText();
+
+        GoRouteResponse cachedRoute = new GoRouteResponse();
+        cachedRoute.setRequestId("REQ-ENRICH-1");
+        cachedRoute.setSelectedPath("CACHE");
+        cachedRoute.setCacheHit(true);
+        cachedRoute.setLatencyMs(1.0);
+        cachedRoute.setEstimatedCost(0.0);
+        cachedRoute.setReasoning("Cache hit for test enrichment");
+        com.airouteviva.client.dto.GoExecutionResult execRes = new com.airouteviva.client.dto.GoExecutionResult();
+        execRes.setOutput(Map.of(
+                "provider", "GROQ_FREE_TIER",
+                "model", "openai/gpt-oss-20b",
+                "answers", List.of(Map.of(
+                        "questionId", qId,
+                        "expectedAnswer", "Cache invalidation removes or updates stale entries when underlying data changes using TTL, write-through, or explicit purge.",
+                        "evaluationRubric", "Mentions stale data prevention and invalidation strategies."
+                ))
+        ));
+        cachedRoute.setExecutionResult(execRes);
+        when(goRouterClient.routeRequest(any(GoRouteRequest.class))).thenReturn(cachedRoute);
+
+        mockMvc.perform(post("/api/question-bank/enrich-answers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + teacherToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"questionIds\":[\"" + qId + "\"],\"batchSize\":1}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enrichedCount").value(1))
+                .andExpect(jsonPath("$.remainingMissingCount").value(0))
+                .andExpect(jsonPath("$.questions[0].expectedAnswer").value("Cache invalidation removes or updates stale entries when underlying data changes using TTL, write-through, or explicit purge."));
+    }
 }

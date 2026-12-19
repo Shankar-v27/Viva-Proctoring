@@ -22,6 +22,7 @@ import {
   archiveQuestionBankItem,
   createQuestionBankItem,
   deleteQuestionBankDraft,
+  enrichMissingReferenceAnswers,
   generateQuestionBankItems,
   getQuestionBankAIStatus,
   importQuestionsFromPdf,
@@ -51,6 +52,7 @@ export const QuestionBankPage: React.FC = () => {
   const [tab, setTab] = useState<TabMode>('bank');
   const [statusFilter, setStatusFilter] = useState<QuestionStatus | 'ALL'>('ALL');
   const [difficultyFilter, setDifficultyFilter] = useState<QuestionDifficulty | 'ALL'>('ALL');
+  const [sourceDocFilter, setSourceDocFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Manual create / edit state
@@ -104,11 +106,12 @@ export const QuestionBankPage: React.FC = () => {
   });
 
   const itemsQuery = useQuery({
-    queryKey: ['question-bank', 'items', statusFilter, difficultyFilter, searchQuery],
+    queryKey: ['question-bank', 'items', statusFilter, difficultyFilter, sourceDocFilter, searchQuery],
     queryFn: () =>
       listQuestionBankItems({
         status: statusFilter === 'ALL' ? undefined : statusFilter,
         difficulty: difficultyFilter === 'ALL' ? undefined : difficultyFilter,
+        sourceDocumentId: sourceDocFilter === 'ALL' ? undefined : sourceDocFilter,
         q: searchQuery.trim() || undefined,
       }),
   });
@@ -192,6 +195,25 @@ export const QuestionBankPage: React.FC = () => {
       });
     },
     onError: (err) => pushToast({ title: 'Bulk approve failed', description: extractErrorMessage(err).message, variant: 'error' }),
+  });
+
+  const enrichMut = useMutation({
+    mutationFn: (opts?: { questionIds?: string[]; sourceDocumentId?: string; batchSize?: number }) =>
+      enrichMissingReferenceAnswers(opts),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['question-bank', 'items'] });
+      queryClient.invalidateQueries({ queryKey: ['question-bank', 'approved'] });
+      pushToast({
+        title: `Generated ${res.enrichedCount} reference answer(s) via ${res.provider || res.selectedPath}`,
+        description:
+          res.remainingMissingCount > 0
+            ? `${res.remainingMissingCount} question(s) still missing ref answers — click again for next batch.`
+            : 'All matching questions now have reference answers for evaluation.',
+        variant: 'success',
+      });
+    },
+    onError: (err) =>
+      pushToast({ title: 'Reference answer generation failed', description: extractErrorMessage(err).message, variant: 'error' }),
   });
 
   const importPdfMut = useMutation({
@@ -496,8 +518,42 @@ export const QuestionBankPage: React.FC = () => {
                   <option value="MEDIUM">MEDIUM</option>
                   <option value="HARD">HARD</option>
                 </select>
+                {pdfs.length > 0 && (
+                  <select
+                    value={sourceDocFilter}
+                    onChange={(e) => setSourceDocFilter(e.target.value)}
+                    className="rounded-lg border border-border bg-elevated px-2.5 py-1 text-xs text-ink max-w-[180px]"
+                  >
+                    <option value="ALL">All Sources / PDFs</option>
+                    {pdfs.map((d) => (
+                      <option key={d.docId} value={d.docId}>
+                        {d.originalFilename}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {aiStatus?.cloud.configured &&
+                  items.some((i) => i.status !== 'ARCHIVED' && !i.expectedAnswer) && (
+                    <button
+                      type="button"
+                      disabled={enrichMut.isPending}
+                      onClick={() =>
+                        enrichMut.mutate({
+                          sourceDocumentId: sourceDocFilter === 'ALL' ? undefined : sourceDocFilter,
+                          batchSize: 10,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 px-2.5 py-1.5 text-[11px] font-medium text-white shrink-0"
+                      title="Use Groq Cloud API (batches of 10) to generate expected reference answers & rubrics for imported questions"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      {enrichMut.isPending
+                        ? 'Generating Ref Answers...'
+                        : `Generate Missing Ref Answers (Groq)`}
+                    </button>
+                  )}
                 {items.some((i) => i.status === 'DRAFT') && (
                   <button
                     type="button"
@@ -558,23 +614,24 @@ export const QuestionBankPage: React.FC = () => {
                             <Edit3 className="w-3 h-3" /> Edit
                           </button>
                         )}
+                        {(item.status === 'DRAFT' || item.status === 'ARCHIVED') && (
+                          <button
+                            type="button"
+                            onClick={() => deleteMut.mutate(item.questionId)}
+                            title="Delete question"
+                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-1 text-[11px] text-rose-200 inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
                         {item.status === 'DRAFT' && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => approveMut.mutate(item.questionId)}
-                              className="rounded-lg bg-emerald-600/80 hover:bg-emerald-600 px-2.5 py-1 text-[11px] text-white inline-flex items-center gap-1"
-                            >
-                              <CheckCircle2 className="w-3 h-3" /> Approve
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => deleteMut.mutate(item.questionId)}
-                              className="rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 px-2 py-1 text-[11px] text-rose-200 inline-flex items-center gap-1"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            onClick={() => approveMut.mutate(item.questionId)}
+                            className="rounded-lg bg-emerald-600/80 hover:bg-emerald-600 px-2.5 py-1 text-[11px] text-white inline-flex items-center gap-1"
+                          >
+                            <CheckCircle2 className="w-3 h-3" /> Approve
+                          </button>
                         )}
                         {item.status === 'APPROVED' && (
                           <button
@@ -597,9 +654,21 @@ export const QuestionBankPage: React.FC = () => {
                         <span className="text-ink font-medium">Expected:</span> {item.expectedAnswer}
                       </p>
                     ) : (
-                      <p className="text-[11px] text-muted italic">
-                        No reference answer set — answer evaluation will use question context.
-                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-[11px] text-muted italic">
+                          No reference answer set — answer evaluation will use question context.
+                        </p>
+                        {aiStatus?.cloud.configured && item.status !== 'ARCHIVED' && (
+                          <button
+                            type="button"
+                            disabled={enrichMut.isPending}
+                            onClick={() => enrichMut.mutate({ questionIds: [item.questionId], batchSize: 1 })}
+                            className="rounded-md border border-cyan-500/35 bg-cyan-500/10 hover:bg-cyan-500/20 px-2 py-0.5 text-[10px] font-medium text-cyan-200"
+                          >
+                            Gen Ref Answer (Groq)
+                          </button>
+                        )}
+                      </div>
                     )}
                     {item.evaluationRubric && (
                       <p className="text-[11px] text-muted">

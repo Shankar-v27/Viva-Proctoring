@@ -131,6 +131,18 @@ export interface BulkApproveResult {
   questions: QuestionBankItemResponse[];
 }
 
+export interface EnrichAnswersResult {
+  enrichedCount: number;
+  remainingMissingCount: number;
+  requestId?: string;
+  selectedPath: string;
+  provider?: string | null;
+  model?: string | null;
+  routingLatencyMs?: number | null;
+  aiInferenceLatencyMs?: number | null;
+  questions: QuestionBankItemResponse[];
+}
+
 export interface AudioTranscribePreviewResponse {
   transcript: string;
   confidence: number;

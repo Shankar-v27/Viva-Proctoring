@@ -522,3 +522,15 @@ export async function approveQuestionBankBulk(options: {
   );
   return data;
 }
+
+export async function enrichMissingReferenceAnswers(options?: {
+  questionIds?: string[];
+  sourceDocumentId?: string;
+  batchSize?: number;
+}): Promise<import('@/types/api').EnrichAnswersResult> {
+  const { data } = await apiClient.post<import('@/types/api').EnrichAnswersResult>(
+    '/api/question-bank/enrich-answers',
+    options ?? {}
+  );
+  return data;
+}

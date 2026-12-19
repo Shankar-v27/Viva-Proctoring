@@ -96,6 +96,10 @@ public class CloudQuestionGenerationService {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, availability.reason());
         }
 
+        if ("ENRICH_ANSWERS".equalsIgnoreCase(str(payload.get("task"), ""))) {
+            return enrichReferenceAnswers(payload, availability);
+        }
+
         String subject = str(payload.get("subject"), "Computer Science");
         String topic = str(payload.get("topic"), "Core Concepts");
         String difficulty = str(payload.get("difficulty"), "MEDIUM");
@@ -137,6 +141,106 @@ public class CloudQuestionGenerationService {
         result.put("questions", validatedQuestions);
         result.put("processingTimeMs", elapsedMs);
         return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> enrichReferenceAnswers(Map<String, Object> payload, CloudAvailability availability) {
+        Object rawItems = payload.get("items");
+        if (!(rawItems instanceof List<?> list) || list.isEmpty()) {
+            throw new IllegalArgumentException("items list is required for reference answer enrichment");
+        }
+        List<Map<String, Object>> boundedItems = new ArrayList<>();
+        for (Object o : list) {
+            if (o instanceof Map<?, ?> m) {
+                Map<String, Object> clean = new LinkedHashMap<>();
+                clean.put("questionId", str(m.get("questionId"), ""));
+                clean.put("subject", str(m.get("subject"), "Computer Science"));
+                clean.put("topic", str(m.get("topic"), "Core Concepts"));
+                clean.put("difficulty", str(m.get("difficulty"), "MEDIUM"));
+                clean.put("questionText", str(m.get("questionText"), ""));
+                if (!clean.get("questionId").toString().isEmpty() && !clean.get("questionText").toString().isEmpty()) {
+                    boundedItems.add(clean);
+                }
+            }
+            if (boundedItems.size() >= 15) break;
+        }
+        if (boundedItems.isEmpty()) {
+            throw new IllegalArgumentException("No valid question items supplied for enrichment");
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("You are an expert university viva examiner.\n")
+                .append("For each viva question below, provide a concise, technically accurate 2-4 sentence reference answer ")
+                .append("(expectedAnswer) and a brief scoring rubric (evaluationRubric).\n")
+                .append("Return ONLY valid JSON matching: ")
+                .append("{\"answers\":[{\"questionId\":\"...\",\"expectedAnswer\":\"...\",\"evaluationRubric\":\"...\"}]}\n\n")
+                .append("Questions:\n");
+        for (Map<String, Object> item : boundedItems) {
+            sb.append("- questionId: ").append(item.get("questionId"))
+                    .append(" | subject: ").append(item.get("subject"))
+                    .append(" | topic: ").append(item.get("topic"))
+                    .append(" | difficulty: ").append(item.get("difficulty"))
+                    .append(" | question: ").append(item.get("questionText"))
+                    .append("\n");
+        }
+
+        long t0 = System.nanoTime();
+        String rawJson = "GEMINI_FREE_TIER".equals(availability.provider())
+                ? callGemini(sb.toString())
+                : callGroq(sb.toString());
+        double elapsedMs = Math.round(((System.nanoTime() - t0) / 1_000_000.0) * 100.0) / 100.0;
+
+        List<Map<String, Object>> parsedAnswers = parseAndValidateEnrichedAnswers(rawJson);
+        if (parsedAnswers.isEmpty()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY,
+                    "Cloud provider " + availability.provider() + " returned no valid reference answers"
+            );
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("status", "SUCCESS");
+        result.put("provider", availability.provider());
+        result.put("executionPath", "CLOUD_API");
+        result.put("model", availability.model());
+        result.put("answers", parsedAnswers);
+        result.put("processingTimeMs", elapsedMs);
+        return result;
+    }
+
+    private List<Map<String, Object>> parseAndValidateEnrichedAnswers(String rawJson) {
+        String cleaned = rawJson.trim();
+        if (cleaned.startsWith("```")) {
+            cleaned = cleaned.replaceAll("^```(?:json)?\\s*", "").replaceAll("\\s*```$", "");
+        }
+        try {
+            JsonNode node = objectMapper.readTree(cleaned);
+            JsonNode arr = node.isArray() ? node : node.path("answers");
+            if (!arr.isArray()) {
+                arr = node.path("questions");
+            }
+            if (!arr.isArray()) {
+                return List.of();
+            }
+            List<Map<String, Object>> rawList = objectMapper.convertValue(arr, new TypeReference<>() {});
+            List<Map<String, Object>> valid = new ArrayList<>();
+            for (Map<String, Object> item : rawList) {
+                String qId = str(item.get("questionId"), "");
+                String expAns = str(item.get("expectedAnswer"), str(item.get("answer"), ""));
+                if (expAns.isBlank()) continue;
+                Map<String, Object> clean = new LinkedHashMap<>();
+                clean.put("questionId", qId);
+                clean.put("expectedAnswer", expAns);
+                String rubric = str(item.get("evaluationRubric"), "");
+                if (!rubric.isBlank()) {
+                    clean.put("evaluationRubric", rubric);
+                }
+                valid.add(clean);
+            }
+            return valid;
+        } catch (JsonProcessingException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Cloud provider returned malformed JSON");
+        }
     }
 
     private String callGemini(String prompt) {

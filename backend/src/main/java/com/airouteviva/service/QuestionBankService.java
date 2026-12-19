@@ -42,7 +42,11 @@ public class QuestionBankService {
     private static final Logger log = LoggerFactory.getLogger(QuestionBankService.class);
     private static final long MAX_PDF_BYTES = 25L * 1024 * 1024;
     private static final Pattern NUMBERED_Q_PATTERN = Pattern.compile(
-            "^(?:Q(?:uestion)?\\s*[.#:-]?\\s*\\d+\\s*[).:\\-]|\\(?\\d{1,3}[).:\\-])\\s*(.+)$",
+            "^(?:Q(?:uestion)?\\s*[.#:-]?\\s*\\d+\\s*[).:\\-]|\\(?\\d{1,3}[).:\\-])\\s+(.+)$",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern STANDALONE_Q_NUMBER_PATTERN = Pattern.compile(
+            "^(?:Q(?:uestion)?\\s*[.#:-]?\\s*)?(\\d{1,3})[).:\\-]?$",
             Pattern.CASE_INSENSITIVE
     );
     private static final Pattern ANSWER_PREFIX_PATTERN = Pattern.compile(
@@ -51,6 +55,10 @@ public class QuestionBankService {
     );
     private static final Pattern PAGE_NOISE_PATTERN = Pattern.compile(
             "^(?:page\\s+\\d+(?:\\s+of\\s+\\d+)?|\\d+\\s*/\\s*\\d+|[-_=]{3,})$",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern LEVEL_BANNER_PATTERN = Pattern.compile(
+            "^(Beginner|Easy|Intermediate|Medium|Advanced|Hard)(?:\\s+Level)?\\b.*$",
             Pattern.CASE_INSENSITIVE
     );
 
@@ -246,8 +254,8 @@ public class QuestionBankService {
     public void deleteDraftQuestion(String questionId) {
         QuestionBankItem item = questionRepository.findByQuestionId(questionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Question not found: " + questionId));
-        if (item.getStatus() != QuestionStatus.DRAFT) {
-            throw new InvalidSessionStateException("Only DRAFT questions can be deleted; archive APPROVED questions instead");
+        if (item.getStatus() == QuestionStatus.APPROVED) {
+            throw new InvalidSessionStateException("Approved questions cannot be deleted directly; archive them first");
         }
         questionRepository.delete(item);
     }
@@ -473,12 +481,18 @@ public class QuestionBankService {
             existingNorm.add(key);
 
             String expectedAns = strOrNull(pq.answerText());
+            String resolvedTopic = (opts.get("topic") == null && pq.sectionTopic() != null)
+                    ? pq.sectionTopic()
+                    : topic;
+            QuestionDifficulty resolvedDiff = (diffRaw == null && pq.difficulty() != null)
+                    ? pq.difficulty()
+                    : difficulty;
 
             QuestionBankItem entity = new QuestionBankItem();
             entity.setQuestionId("QB-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
             entity.setSubject(truncate(subject, 128));
-            entity.setTopic(truncate(topic, 256));
-            entity.setDifficulty(difficulty);
+            entity.setTopic(truncate(resolvedTopic, 256));
+            entity.setDifficulty(resolvedDiff);
             entity.setQuestionFormat(format);
             entity.setQuestionText(truncate(pq.questionText(), 2048));
             entity.setExpectedAnswer(expectedAns != null ? truncate(expectedAns, 4096) : null);
@@ -542,21 +556,207 @@ public class QuestionBankService {
         );
     }
 
-    private List<ParsedPdfQuestion> parseQuestionsDeterministically(String rawText, int maxImport) {
+    @Transactional
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> enrichMissingAnswers(Map<String, Object> request) {
+        Map<String, Object> body = request != null ? request : Map.of();
+        String sourceDocId = strOrNull(body.get("sourceDocumentId"));
+        Integer batchRaw = intOrNull(body.get("batchSize"));
+        int batchSize = (batchRaw != null && batchRaw > 0) ? Math.min(batchRaw, 15) : 10;
+        List<String> questionIds = body.get("questionIds") instanceof List<?> rawList
+                ? rawList.stream().filter(Objects::nonNull).map(Object::toString).toList()
+                : List.of();
+
+        List<QuestionBankItem> candidates;
+        if (!questionIds.isEmpty()) {
+            candidates = questionRepository.findByQuestionIdIn(questionIds);
+        } else if (sourceDocId != null) {
+            candidates = questionRepository.findBySourceDocumentIdOrderByCreatedAtAsc(sourceDocId);
+        } else {
+            candidates = questionRepository.findAllByOrderByCreatedAtDesc();
+        }
+
+        List<QuestionBankItem> missing = candidates.stream()
+                .filter(i -> i.getStatus() != QuestionStatus.ARCHIVED)
+                .filter(i -> i.getExpectedAnswer() == null || i.getExpectedAnswer().isBlank())
+                .toList();
+
+        if (missing.isEmpty()) {
+            Map<String, Object> emptyRes = new LinkedHashMap<>();
+            emptyRes.put("enrichedCount", 0);
+            emptyRes.put("remainingMissingCount", 0);
+            emptyRes.put("selectedPath", "NONE");
+            emptyRes.put("questions", List.of());
+            return emptyRes;
+        }
+
+        List<QuestionBankItem> batch = missing.subList(0, Math.min(batchSize, missing.size()));
+        var cloudAvail = cloudService.getAvailability();
+
+        List<Map<String, Object>> promptItems = new ArrayList<>();
+        Map<String, QuestionBankItem> batchMap = new LinkedHashMap<>();
+        for (QuestionBankItem item : batch) {
+            batchMap.put(item.getQuestionId(), item);
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("questionId", item.getQuestionId());
+            entry.put("subject", item.getSubject());
+            entry.put("topic", item.getTopic());
+            entry.put("difficulty", item.getDifficulty() != null ? item.getDifficulty().name() : "MEDIUM");
+            entry.put("questionText", item.getQuestionText());
+            promptItems.add(entry);
+        }
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("task", "ENRICH_ANSWERS");
+        payload.put("items", promptItems);
+        payload.put("requestedPath", "CLOUD_API");
+        payload.put("strictRequestedPath", "CLOUD_API");
+        payload.put("cloudConfigured", cloudAvail.configured());
+        payload.put("sourceType", sourceDocId != null ? "PDF_IMPORT" : "EXISTING_BANK");
+
+        AIOrchestrationResult orch = aiOrchestrationService.orchestrateAIRequest(
+                "MGMT-QGEN",
+                WorkloadType.QUESTION_GENERATION,
+                Complexity.MEDIUM,
+                Priority.MEDIUM,
+                payload
+        );
+
+        Map<String, Object> execOut = orch.getExecutionOutput() instanceof Map<?, ?> m
+                ? (Map<String, Object>) m
+                : Map.of();
+
+        List<Map<String, Object>> answerList = execOut.get("answers") instanceof List<?> rawAns
+                ? (List<Map<String, Object>>) rawAns
+                : List.of();
+
+        List<QuestionBankItemResponse> updated = new ArrayList<>();
+        for (int i = 0; i < answerList.size(); i++) {
+            Map<String, Object> ansMap = answerList.get(i);
+            String qId = strOrNull(ansMap.get("questionId"));
+            QuestionBankItem target = qId != null ? batchMap.get(qId) : null;
+            if (target == null && answerList.size() == batch.size()) {
+                target = batch.get(i);
+            }
+            if (target == null) continue;
+
+            String expAns = strOrNull(ansMap.get("expectedAnswer"));
+            if (expAns == null) continue;
+            target.setExpectedAnswer(truncate(expAns, 4096));
+
+            String rubric = strOrNull(ansMap.get("evaluationRubric"));
+            if (rubric != null && (target.getEvaluationRubric() == null || target.getEvaluationRubric().isBlank())) {
+                target.setEvaluationRubric(truncate(rubric, 2048));
+            }
+            updated.add(mapItem(questionRepository.save(target)));
+        }
+
+        int remaining = Math.max(0, missing.size() - updated.size());
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("enrichedCount", updated.size());
+        res.put("remainingMissingCount", remaining);
+        res.put("requestId", orch.getAiRequest().getRequestId());
+        res.put("selectedPath", orch.getRoutingDecision().getSelectedPath().name());
+        res.put("provider", strOrNull(execOut.get("provider")));
+        res.put("model", strOrNull(execOut.get("model")));
+        res.put("routingLatencyMs", orch.getRoutingLatencyMs());
+        res.put("aiInferenceLatencyMs", orch.getAiInferenceLatencyMs());
+        res.put("questions", updated);
+        return res;
+    }
+
+    List<ParsedPdfQuestion> parseQuestionsDeterministically(String rawText, int maxImport) {
         String normalized = rawText.replace("\r\n", "\n").replace('\r', '\n');
         String[] lines = normalized.split("\n");
+
+        // Pre-scan repeated running headers/footers (e.g., "SYSTEM DESIGN • 100-QUESTION PRACTICE BANK")
+        Map<String, Integer> lineCounts = new HashMap<>();
+        int zeroPaddedOrPrefixedStandalone = 0;
+        for (String rawLine : lines) {
+            String trimmed = rawLine.trim();
+            if (!trimmed.isEmpty() && trimmed.length() <= 90) {
+                lineCounts.merge(trimmed, 1, Integer::sum);
+            }
+            if (trimmed.matches("^(?:0\\d{1,2}|\\d{3}|Q(?:uestion)?\\s*[.#:-]?\\s*\\d{1,3}[).:\\-]?)$")) {
+                zeroPaddedOrPrefixedStandalone++;
+            }
+        }
+        boolean hasStandaloneMarkers = zeroPaddedOrPrefixedStandalone >= 3;
 
         List<ParsedPdfQuestion> out = new ArrayList<>();
         StringBuilder currentQ = null;
         StringBuilder currentA = null;
         boolean inAnswer = false;
+        boolean awaitingQuestionAfterStandaloneNum = false;
+        String activeTopic = null;
+        QuestionDifficulty activeDifficulty = null;
+        String currentQTopic = null;
+        QuestionDifficulty currentQDiff = null;
 
-        for (String rawLine : lines) {
-            String line = rawLine.trim();
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i].trim();
             if (line.isEmpty() || PAGE_NOISE_PATTERN.matcher(line).matches()) {
                 if (inAnswer && line.isEmpty() && currentQ != null) {
                     inAnswer = false;
                 }
+                continue;
+            }
+            if (lineCounts.getOrDefault(line, 0) >= 3 && line.length() <= 90 && !line.endsWith("?")) {
+                continue;
+            }
+
+            // Detect level headers like "Beginner Level — 30 Questions", "Intermediate Level — 40 Questions"
+            Matcher levelMatch = LEVEL_BANNER_PATTERN.matcher(line);
+            if (levelMatch.matches() && line.length() <= 70 && !line.endsWith("?")) {
+                String lvl = levelMatch.group(1).toUpperCase(Locale.ROOT);
+                activeDifficulty = switch (lvl) {
+                    case "BEGINNER", "EASY" -> QuestionDifficulty.EASY;
+                    case "ADVANCED", "HARD" -> QuestionDifficulty.HARD;
+                    default -> QuestionDifficulty.MEDIUM;
+                };
+                if (currentQ != null) {
+                    String qClean = cleanParsedLine(currentQ.toString());
+                    if (qClean.length() >= 8) {
+                        out.add(new ParsedPdfQuestion(qClean, currentA != null ? cleanParsedLine(currentA.toString()) : null, currentQTopic, currentQDiff));
+                        if (out.size() >= maxImport) return out;
+                    }
+                    currentQ = null;
+                    currentA = null;
+                    inAnswer = false;
+                }
+                awaitingQuestionAfterStandaloneNum = false;
+                continue;
+            }
+
+            // Standalone question marker on its own line (e.g. "001", "002", ..., "100", "Q1:", "1.")
+            Matcher standaloneMatch = STANDALONE_Q_NUMBER_PATTERN.matcher(line);
+            if (standaloneMatch.matches()) {
+                boolean strongMarker = line.startsWith("0") || line.length() == 3
+                        || line.toUpperCase(Locale.ROOT).startsWith("Q")
+                        || line.endsWith(".") || line.endsWith(")") || line.endsWith(":");
+                if (strongMarker || hasStandaloneMarkers) {
+                    if (currentQ != null) {
+                        String qClean = cleanParsedLine(currentQ.toString());
+                        if (qClean.length() >= 8) {
+                            out.add(new ParsedPdfQuestion(qClean, currentA != null ? cleanParsedLine(currentA.toString()) : null, currentQTopic, currentQDiff));
+                            if (out.size() >= maxImport) return out;
+                        }
+                        currentQ = null;
+                        currentA = null;
+                        inAnswer = false;
+                    }
+                    awaitingQuestionAfterStandaloneNum = true;
+                    continue;
+                }
+            }
+
+            if (awaitingQuestionAfterStandaloneNum) {
+                awaitingQuestionAfterStandaloneNum = false;
+                currentQ = new StringBuilder(line);
+                currentA = null;
+                inAnswer = false;
+                currentQTopic = activeTopic;
+                currentQDiff = activeDifficulty;
                 continue;
             }
 
@@ -565,7 +765,7 @@ public class QuestionBankService {
                 if (currentQ != null) {
                     String qClean = cleanParsedLine(currentQ.toString());
                     if (qClean.length() >= 8) {
-                        out.add(new ParsedPdfQuestion(qClean, currentA != null ? cleanParsedLine(currentA.toString()) : null));
+                        out.add(new ParsedPdfQuestion(qClean, currentA != null ? cleanParsedLine(currentA.toString()) : null, currentQTopic, currentQDiff));
                         if (out.size() >= maxImport) {
                             return out;
                         }
@@ -574,6 +774,8 @@ public class QuestionBankService {
                 currentQ = new StringBuilder(qMatch.group(1).trim());
                 currentA = null;
                 inAnswer = false;
+                currentQTopic = activeTopic;
+                currentQDiff = activeDifficulty;
                 continue;
             }
 
@@ -588,6 +790,27 @@ public class QuestionBankService {
                 continue;
             }
 
+            // Detect short TitleCase category subheadings (e.g. "Foundations", "Databases", "Capacity & Scaling")
+            if (isShortSectionHeading(line)) {
+                if (currentQ != null && !inAnswer) {
+                    String qClean = cleanParsedLine(currentQ.toString());
+                    boolean completeQ = qClean.endsWith("?") || qClean.endsWith(".");
+                    if (completeQ) {
+                        if (qClean.length() >= 8) {
+                            out.add(new ParsedPdfQuestion(qClean, currentA != null ? cleanParsedLine(currentA.toString()) : null, currentQTopic, currentQDiff));
+                            if (out.size() >= maxImport) return out;
+                        }
+                        currentQ = null;
+                        currentA = null;
+                        activeTopic = line;
+                        continue;
+                    }
+                } else if (currentQ == null) {
+                    activeTopic = line;
+                    continue;
+                }
+            }
+
             if (currentQ != null) {
                 if (inAnswer && currentA != null) {
                     currentA.append(' ').append(line);
@@ -600,7 +823,7 @@ public class QuestionBankService {
         if (currentQ != null && out.size() < maxImport) {
             String qClean = cleanParsedLine(currentQ.toString());
             if (qClean.length() >= 8) {
-                out.add(new ParsedPdfQuestion(qClean, currentA != null ? cleanParsedLine(currentA.toString()) : null));
+                out.add(new ParsedPdfQuestion(qClean, currentA != null ? cleanParsedLine(currentA.toString()) : null, currentQTopic, currentQDiff));
             }
         }
 
@@ -629,7 +852,7 @@ public class QuestionBankService {
                                 i++;
                             }
                         }
-                        out.add(new ParsedPdfQuestion(cleanParsedLine(candidate), ans));
+                        out.add(new ParsedPdfQuestion(cleanParsedLine(candidate), ans, activeTopic, activeDifficulty));
                         prevLine = null;
                         if (out.size() >= maxImport) break;
                         continue;
@@ -642,6 +865,14 @@ public class QuestionBankService {
         return out;
     }
 
+    private static boolean isShortSectionHeading(String line) {
+        if (line.length() < 3 || line.length() > 45) return false;
+        if (line.endsWith("?") || line.endsWith(".") || line.endsWith(",") || line.endsWith(":")) return false;
+        if (line.startsWith("•") || line.startsWith("-") || Character.isLowerCase(line.charAt(0))) return false;
+        String[] words = line.split("\\s+");
+        return words.length >= 1 && words.length <= 4;
+    }
+
     private static String cleanParsedLine(String raw) {
         return raw.replaceAll("\\s+", " ").trim();
     }
@@ -650,7 +881,7 @@ public class QuestionBankService {
         return text.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
     }
 
-    private record ParsedPdfQuestion(String questionText, String answerText) {
+    record ParsedPdfQuestion(String questionText, String answerText, String sectionTopic, QuestionDifficulty difficulty) {
     }
 
     private String resolveSourceMaterial(GenerateQuestionsRequest req, String sourceType) {

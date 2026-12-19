@@ -126,4 +126,10 @@ public class QuestionBankController {
     public ResponseEntity<Map<String, Object>> approveBulk(@RequestBody(required = false) Map<String, Object> request) {
         return ResponseEntity.ok(questionBankService.approveBulk(request));
     }
+
+    @PostMapping("/enrich-answers")
+    @Operation(summary = "Generate missing reference answers and rubrics in batches via Go Router -> Groq CLOUD_API")
+    public ResponseEntity<Map<String, Object>> enrichMissingAnswers(@RequestBody(required = false) Map<String, Object> request) {
+        return ResponseEntity.ok(questionBankService.enrichMissingAnswers(request));
+    }
 }
