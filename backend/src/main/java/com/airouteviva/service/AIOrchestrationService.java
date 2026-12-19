@@ -182,9 +182,9 @@ public class AIOrchestrationService {
             eventPublisher.publishFallbackActivated(sessionId, requestId, goResp.getReasoning());
         }
 
-        // Enforce strict requested path when caller explicitly demanded CLOUD_API (never silently fake or switch)
+        // Enforce strict requested path when caller explicitly demanded CLOUD_API (allow CACHE hit from an earlier CLOUD_API run)
         if (payload instanceof Map<?, ?> reqMap && "CLOUD_API".equals(reqMap.get("strictRequestedPath"))) {
-            if (selectedPath != ExecutionPath.CLOUD_API) {
+            if (selectedPath != ExecutionPath.CLOUD_API && selectedPath != ExecutionPath.CACHE) {
                 String cloudReason = goResp.getInfeasiblePaths() != null
                         ? goResp.getInfeasiblePaths().getOrDefault("CLOUD_API", goResp.getReasoning())
                         : goResp.getReasoning();

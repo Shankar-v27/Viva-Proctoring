@@ -19,10 +19,8 @@ const NAV_COMMANDS: CommandItem[] = [
   { label: 'Live Monitoring', hint: 'Real-time STOMP event stream & active sessions', to: '/management/monitoring', group: 'Navigation' },
   { label: 'Proctoring Console', hint: 'Upload/analyze snapshots & inspect evidence', to: '/management/proctoring', group: 'Navigation' },
   { label: 'AI Evaluation', hint: 'Semantic grading, STT transcripts, follow-ups', to: '/management/evaluation', group: 'Navigation' },
-  { label: 'Routing Intelligence', hint: 'Go Router flow, privacy policy, simulation & benchmark', to: '/management/routing', group: 'Navigation' },
-  { label: 'System Analytics', hint: 'Latency distributions, cache hit ratio & trends', to: '/management/analytics', group: 'Navigation' },
+  { label: 'AI Router', hint: 'Live routing pipeline, cache hits, local/cloud/fallback path stream', to: '/management/routing', group: 'Navigation' },
   { label: 'Consolidated Reports', hint: 'Academic & AI routing session reports + print', to: '/management/reports', group: 'Navigation' },
-  { label: 'Infrastructure Settings', hint: 'Endpoints, health checks & configuration', to: '/management/settings', group: 'Navigation' },
 ];
 
 export const CommandPalette: React.FC<{

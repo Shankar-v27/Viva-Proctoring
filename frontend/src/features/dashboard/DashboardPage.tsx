@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
@@ -10,26 +10,12 @@ import {
   Database,
   Gauge,
   GitBranch,
-  HardDrive,
   Layers,
+  Lock,
   Network,
-  Radio,
   Server,
-  Sparkles,
   Wifi,
 } from 'lucide-react';
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import { getLiveRoutingHistory, getQuestionBankAIStatus } from '@/lib/api/endpoints';
 import { useInfraHealth } from '@/hooks/useInfraHealth';
 import { useKnownSessions } from '@/hooks/useKnownSessions';
@@ -44,31 +30,14 @@ import {
   StatusDot,
   UnavailableNotice,
 } from '@/components/ui/Primitives';
+import { SessionStatusBadge } from '@/components/ui/SessionStatusBadge';
 import { PathBadge } from '@/components/routing/PathBadge';
-import { formatMs, formatTimestamp } from '@/utils/cn';
-import type { ExecutionPath } from '@/types/api';
-
-interface ResourceSample {
-  time: string;
-  cpu: number;
-  ram: number;
-}
-
-const PATH_COLORS: Record<ExecutionPath, string> = {
-  HIGHER_CAPABILITY_LOCAL: '#8b5cf6',
-  LIGHTWEIGHT_LOCAL: '#06b6d4',
-  LOCAL_MODEL: '#a855f7',
-  CLOUD_API: '#0ea5e9',
-  SIMULATED_CLOUD: '#3b82f6',
-  CACHE: '#10b981',
-  OFFLINE_FALLBACK: '#f59e0b',
-};
+import { cn, formatMs, formatTimestamp } from '@/utils/cn';
 
 export const DashboardPage: React.FC = () => {
   const health = useInfraHealth();
   const { sessions, isLoading: sessionsLoading } = useKnownSessions();
   const { events } = useVivaSocket();
-  const [samples, setSamples] = useState<ResourceSample[]>([]);
 
   const historyQuery = useQuery({
     queryKey: ['routing', 'live', 'history', 50],
@@ -83,16 +52,6 @@ export const DashboardPage: React.FC = () => {
     refetchInterval: 15000,
     retry: false,
   });
-
-  useEffect(() => {
-    if (!health.resources) return;
-    const sample: ResourceSample = {
-      time: new Date().toLocaleTimeString([], { hour12: false, minute: '2-digit', second: '2-digit' }),
-      cpu: Number(health.resources.cpuUsage.toFixed(1)),
-      ram: Number(health.resources.ramUsage.toFixed(1)),
-    };
-    setSamples((prev) => [...prev.slice(-23), sample]);
-  }, [health.resources]);
 
   const activeSessionsCount = useMemo(
     () => sessions.filter((s) => s.status === 'ACTIVE').length,
@@ -109,7 +68,6 @@ export const DashboardPage: React.FC = () => {
     return ((metrics.totalRequests - (metrics.failedRequests || 0)) / metrics.totalRequests) * 100;
   }, [metrics]);
 
-  // Separate observed Python processingTimeMs from Go routing latency using real completed WS events
   const observedPythonInferenceAvgMs = useMemo(() => {
     const times: number[] = [];
     events.forEach((ev) => {
@@ -122,79 +80,55 @@ export const DashboardPage: React.FC = () => {
     return times.reduce((a, b) => a + b, 0) / times.length;
   }, [events]);
 
-  const pathDistribution = useMemo(() => {
-    const counts: Record<ExecutionPath, number> = {
-      HIGHER_CAPABILITY_LOCAL: 0,
-      LIGHTWEIGHT_LOCAL: 0,
-      LOCAL_MODEL: 0,
-      CLOUD_API: 0,
-      CACHE: 0,
-      SIMULATED_CLOUD: 0,
-      OFFLINE_FALLBACK: 0,
-    };
+  const prioritizedSessions = useMemo(() => {
+    const rank = { ACTIVE: 0, CREATED: 1, COMPLETED: 2, CANCELLED: 3 };
+    return [...sessions]
+      .sort((a, b) => {
+        const ra = rank[a.status] ?? 4;
+        const rb = rank[b.status] ?? 4;
+        if (ra !== rb) return ra - rb;
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      })
+      .slice(0, 5);
+  }, [sessions]);
+
+  const pathTotals = useMemo(() => {
     const items = historyQuery.data?.history ?? [];
+    let local = 0;
+    let cloud = 0;
+    let cache = 0;
+    let fallback = 0;
     items.forEach((item) => {
-      if (item.selectedPath in counts) {
-        counts[item.selectedPath] += 1;
-      }
+      if (item.selectedPath === 'CACHE') cache += 1;
+      else if (item.selectedPath === 'CLOUD_API') cloud += 1;
+      else if (item.selectedPath === 'OFFLINE_FALLBACK') fallback += 1;
+      else local += 1;
     });
-    return (Object.keys(counts) as ExecutionPath[]).map((path) => ({
-      path,
-      short:
-        path === 'HIGHER_CAPABILITY_LOCAL'
-          ? 'High Local'
-          : path === 'LIGHTWEIGHT_LOCAL'
-          ? 'Light Local'
-          : path === 'LOCAL_MODEL'
-          ? 'Local AI'
-          : path === 'CLOUD_API'
-          ? 'Groq API'
-          : path === 'SIMULATED_CLOUD'
-          ? 'Sim Cloud'
-          : path === 'OFFLINE_FALLBACK'
-          ? 'Fallback'
-          : 'Cache',
-      count: counts[path],
-      color: PATH_COLORS[path],
-    }));
-  }, [historyQuery.data]);
+    return { total: items.length, local, cloud, cache, fallback };
+  }, [historyQuery.data?.history]);
+
+  const latestDecision = historyQuery.data?.history?.[0] ?? null;
 
   const kpiCards = [
     {
-      label: 'Tracked Viva Sessions',
+      label: 'Total Viva Sessions',
       value: sessions.length,
       decimals: 0,
       suffix: '',
-      hint: 'Synced from Spring Boot session registry',
+      hint: `${activeSessionsCount} active · ${completedSessionsCount} completed`,
       icon: Layers,
       accent: 'text-violet-300',
-    },
-    {
-      label: 'Active Sessions',
-      value: activeSessionsCount,
-      decimals: 0,
-      suffix: '',
-      hint: 'Currently running examinations',
-      icon: Radio,
-      accent: 'text-emerald-300',
-    },
-    {
-      label: 'Completed Sessions',
-      value: completedSessionsCount,
-      decimals: 0,
-      suffix: '',
-      hint: 'Finalized viva sessions with reports',
-      icon: CheckCircle2,
-      accent: 'text-cyan-300',
     },
     {
       label: 'AI Requests Processed',
       value: metrics ? metrics.totalRequests : null,
       decimals: 0,
       suffix: '',
-      hint: metrics ? `${metrics.cacheHits} cache hits · ${metrics.fallbackRequests} fallbacks` : 'Go Router telemetry unavailable',
+      hint: metrics
+        ? `${metrics.cacheHits} cache hits · ${metrics.fallbackRequests} fallbacks`
+        : 'Waiting for Go Router',
       icon: Cpu,
-      accent: 'text-blue-300',
+      accent: 'text-cyan-300',
     },
     {
       label: 'Avg AI Inference / Route',
@@ -203,42 +137,85 @@ export const DashboardPage: React.FC = () => {
       suffix: ' ms',
       hint:
         observedPythonInferenceAvgMs !== null
-          ? `Python avg · Go route avg ${formatMs(metrics?.averageLatency)}`
+          ? `Python avg · Go route ${formatMs(metrics?.averageRoutingLatencyMs ?? metrics?.averageLatency)}`
           : metrics
-          ? 'Go Router execution avg (live WS inference idle)'
+          ? `Go route avg ${formatMs(metrics.averageRoutingLatencyMs ?? metrics.averageLatency)}`
           : 'Metrics unavailable',
       icon: Gauge,
-      accent: 'text-violet-300',
+      accent: 'text-blue-300',
     },
     {
       label: 'Execution Success Rate',
       value: routingSuccessRate,
       decimals: 1,
       suffix: '%',
-      hint: metrics ? `${metrics.failedRequests} failed (${metrics.cacheHits} cache hits)` : 'Go Router offline',
-      icon: Sparkles,
+      hint: health.resources
+        ? `CPU ${health.resources.cpuUsage.toFixed(0)}% · RAM ${health.resources.ramUsage.toFixed(0)}%`
+        : metrics
+        ? `${metrics.failedRequests} failed requests`
+        : 'Go Router offline',
+      icon: CheckCircle2,
       accent: 'text-emerald-300',
     },
   ];
 
-  const recentDecisions = (historyQuery.data?.history ?? []).slice(0, 6);
+  const serviceItems = [
+    {
+      name: 'Spring Boot Control Plane',
+      detail: 'Auth, Sessions & Orchestration (:8080)',
+      ok: health.springBootUp,
+      badge: health.springBootUp ? 'ONLINE' : 'OFFLINE',
+      icon: Server,
+    },
+    {
+      name: 'Go Resource-Aware Router',
+      detail: 'Feasibility, Privacy & Scoring (:8082)',
+      ok: health.goRouterUp,
+      badge: health.goRouterUp ? 'ACTIVE' : 'OFFLINE',
+      icon: GitBranch,
+    },
+    {
+      name: 'Local Python AI Runtime',
+      detail: 'YuNet · SFace · YOLOX · Whisper · MiniLM',
+      ok: health.pythonAiUp,
+      badge: health.pythonAiUp ? 'READY' : 'OFFLINE',
+      icon: Cpu,
+    },
+    {
+      name: 'Groq Cloud (Question Gen Only)',
+      detail: aiStatusQuery.data?.cloud.configured
+        ? `${aiStatusQuery.data.cloud.provider} · ${aiStatusQuery.data.cloud.model || 'ready'}`
+        : aiStatusQuery.data?.cloud.reason || 'Unconfigured',
+      ok: Boolean(aiStatusQuery.data?.cloud.configured),
+      badge: aiStatusQuery.data?.cloud.configured ? 'READY' : 'UNAVAILABLE',
+      icon: Network,
+    },
+    {
+      name: 'PostgreSQL & STOMP WebSocket',
+      detail: health.postgresAccessible ? 'JPA connected · /topic/events' : 'Persistence probe failing',
+      ok: health.postgresAccessible && health.wsStatus === 'CONNECTED',
+      badge: health.postgresAccessible ? (health.wsStatus === 'CONNECTED' ? 'SYNCED' : 'DB OK') : 'OFFLINE',
+      icon: Database,
+    },
+  ];
 
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.2 }}
-      className="space-y-6"
+      className="space-y-5"
     >
-      {/* Top Banner */}
+      {/* Clean Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-ink">Infrastructure Command Center</h1>
           <p className="text-xs text-muted mt-1">
-            Real-time telemetry across Go Resource Router (:8082), Python Multimodal Execution (:8001), and Spring Boot Control Plane (:8080)
+            Viva operations, live service health, host capacity, and real-time routing summary
           </p>
         </div>
-        <div className="flex items-center gap-2">
+
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             to="/management/sessions"
             className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white px-3.5 py-2 text-xs font-medium transition-colors"
@@ -251,7 +228,14 @@ export const DashboardPage: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface hover:bg-elevated px-3.5 py-2 text-xs font-medium text-ink transition-colors"
           >
             <GitBranch className="w-3.5 h-3.5 text-cyan-300" />
-            Routing Console
+            AI Router
+          </Link>
+          <Link
+            to="/management/monitoring"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface hover:bg-elevated px-3.5 py-2 text-xs font-medium text-ink transition-colors"
+          >
+            <Activity className="w-3.5 h-3.5 text-emerald-300" />
+            Monitor Live
           </Link>
         </div>
       </div>
@@ -259,35 +243,35 @@ export const DashboardPage: React.FC = () => {
       {!health.springBootUp && !health.isChecking && (
         <UnavailableNotice
           title="Spring Boot Control Plane (:8080) unreachable"
-          message="Verify Spring Boot is running on port 8080 alongside Go Router (:8082) and Python AI (:8001). Real-time data will populate automatically once reachable."
+          message="Verify Spring Boot is running on port 8080 alongside Go Router (:8082) and Python AI (:8001). Live data will populate automatically once connected."
         />
       )}
 
-      {/* KPI Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 gap-3.5">
+      {/* 4 Focused KPIs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
         {kpiCards.map((kpi, idx) => {
           const Icon = kpi.icon;
           return (
             <motion.div
               key={kpi.label}
-              initial={{ opacity: 0, y: 8 }}
+              initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.2, delay: idx * 0.03 }}
+              transition={{ duration: 0.18, delay: idx * 0.03 }}
             >
               <Panel hover className="p-4 h-full flex flex-col justify-between">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-medium text-muted">{kpi.label}</span>
                   <Icon className={`w-4 h-4 ${kpi.accent}`} />
                 </div>
-                <div className="mt-3">
-                  {sessionsLoading && idx < 3 ? (
+                <div className="mt-2.5">
+                  {sessionsLoading && idx === 0 ? (
                     <SkeletonBlock className="h-7 w-16" />
                   ) : (
                     <p className="text-2xl font-semibold tracking-tight text-ink">
                       <AnimatedCounter value={kpi.value} decimals={kpi.decimals} suffix={kpi.suffix} />
                     </p>
                   )}
-                  <p className="text-[11px] text-muted mt-1 line-clamp-1">{kpi.hint}</p>
+                  <p className="text-[11px] text-muted mt-1 truncate">{kpi.hint}</p>
                 </div>
               </Panel>
             </motion.div>
@@ -295,245 +279,207 @@ export const DashboardPage: React.FC = () => {
         })}
       </div>
 
-      {/* Infrastructure Health + Live Resource Telemetry */}
+      {/* System Health + Active/Recent Viva Sessions */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* B. AI Infrastructure Health */}
+        {/* Compact Service Health & Host Capacity */}
         <Panel className="lg:col-span-5 p-4 space-y-4">
           <SectionHeader
-            title="AI Infrastructure Health"
-            subtitle="Live probe status without fabricated indicators"
+            title="System Health & Capacity"
+            subtitle="Live backend probes & host CPU/RAM telemetry"
             action={
-              <Link to="/management/settings" className="text-xs text-cyan-300 hover:underline">
-                Details
-              </Link>
+              health.resources ? (
+                <Badge variant={health.resources.networkStatus === 'GOOD' ? 'emerald' : 'amber'}>
+                  <Wifi className="w-3 h-3" />
+                  {health.resources.networkStatus}
+                </Badge>
+              ) : null
             }
           />
-          <div className="space-y-2.5">
-            {[
-              {
-                name: 'Spring Boot Control Plane',
-                sub: 'REST & Orchestration (:8080)',
-                ok: health.springBootUp,
-                statusText: health.springBootUp ? 'HEALTHY' : 'UNREACHABLE',
-                icon: Server,
-              },
-              {
-                name: 'Go Resource-Aware Router',
-                sub: 'Feasibility & Multi-Objective Scoring (:8082)',
-                ok: health.goRouterUp,
-                statusText: health.goRouterUp ? 'ROUTING ACTIVE' : 'UNREACHABLE',
-                icon: GitBranch,
-              },
-              {
-                name: 'Python AI Libraries',
-                sub: health.pythonInfo
-                  ? `${health.pythonInfo.device?.toUpperCase() || 'CPU'} · YuNet · SFace · YOLOX · Whisper · MiniLM`
-                  : 'FastAPI Vision/Speech/Eval (:8001)',
-                ok: health.pythonAiUp,
-                statusText: health.pythonAiUp ? 'INFERENCE READY' : 'UNAVAILABLE',
-                icon: Cpu,
-              },
-              {
-                name: 'Groq Cloud API (Question Gen Only)',
-                sub: aiStatusQuery.data
-                  ? aiStatusQuery.data.cloud.configured
-                    ? `${aiStatusQuery.data.cloud.provider} · ${aiStatusQuery.data.cloud.model || 'active'}`
-                    : aiStatusQuery.data.cloud.reason || 'Disabled or unconfigured'
-                  : 'Checking Groq policy...',
-                ok: Boolean(aiStatusQuery.data?.cloud.configured),
-                statusText: aiStatusQuery.data?.cloud.configured ? 'GROQ READY' : 'UNAVAILABLE',
-                icon: Network,
-              },
-              {
-                name: 'Database Persistence (PostgreSQL / JPA)',
-                sub: health.postgresAccessible ? 'Verified via /api/students query' : 'Persistence probe failing',
-                ok: health.postgresAccessible,
-                statusText: health.postgresAccessible ? 'CONNECTED' : 'UNAVAILABLE',
-                icon: Database,
-              },
-              {
-                name: 'STOMP WebSocket Broker',
-                sub: '/ws · /topic/events & /topic/session/{id}',
-                ok: health.wsStatus === 'CONNECTED',
-                statusText: health.wsStatus,
-                icon: Wifi,
-              },
-            ].map((svc) => {
+
+          <div className="space-y-2">
+            {serviceItems.map((svc) => {
               const Icon = svc.icon;
               return (
                 <div
                   key={svc.name}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-border bg-elevated/55 px-3 py-2.5"
+                  className="flex items-center justify-between gap-3 rounded-lg border border-border bg-elevated/50 px-3 py-2"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="h-8 w-8 rounded-lg border border-border bg-surface flex items-center justify-center shrink-0">
-                      <Icon className="w-4 h-4 text-muted" />
-                    </div>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Icon className="w-3.5 h-3.5 text-muted shrink-0" />
                     <div className="min-w-0">
                       <p className="text-xs font-medium text-ink truncate">{svc.name}</p>
-                      <p className="text-[11px] text-muted truncate">{svc.sub}</p>
+                      <p className="text-[10px] text-muted truncate">{svc.detail}</p>
                     </div>
                   </div>
                   <Badge variant={svc.ok ? 'emerald' : 'rose'}>
                     <StatusDot state={svc.ok ? 'online' : 'offline'} pulse={svc.ok} />
-                    {svc.statusText}
+                    {svc.badge}
                   </Badge>
                 </div>
               );
             })}
           </div>
+
+          {health.resources && (
+            <div className="pt-2 border-t border-border space-y-2.5 text-xs">
+              <div>
+                <div className="flex items-center justify-between text-[11px] mb-1">
+                  <span className="text-muted">CPU Load</span>
+                  <span className="font-mono text-ink">{health.resources.cpuUsage.toFixed(1)}%</span>
+                </div>
+                <div className="h-1.5 rounded-full bg-elevated overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-cyan-400 transition-all"
+                    style={{ width: `${Math.min(100, Math.max(2, health.resources.cpuUsage))}%` }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-[11px] mb-1">
+                  <span className="text-muted">
+                    RAM Usage ({health.resources.ramAvailableMb} MB free)
+                  </span>
+                  <span className="font-mono text-ink">{health.resources.ramUsage.toFixed(1)}%</span>
+                </div>
+                <div className="h-1.5 rounded-full bg-elevated overflow-hidden">
+                  <div
+                    className={cn(
+                      'h-full rounded-full transition-all',
+                      health.resources.ramUsage > 85 ? 'bg-amber-400' : 'bg-violet-400'
+                    )}
+                    style={{ width: `${Math.min(100, Math.max(2, health.resources.ramUsage))}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
         </Panel>
 
-        {/* D. System Resource Monitoring */}
+        {/* Viva Sessions Overview */}
         <Panel className="lg:col-span-7 p-4 space-y-4">
           <SectionHeader
-            title="System Resource Monitoring"
-            subtitle="Live host CPU, RAM, and network state sampled from Go Router"
+            title="Recent & Active Viva Sessions"
+            subtitle="Jump directly into a session inspection, proctoring feed, or routing journey"
             action={
-              health.resources ? (
-                <div className="flex items-center gap-2">
-                  <Badge variant={health.resources.networkStatus === 'GOOD' ? 'emerald' : 'amber'}>
-                    <Network className="w-3 h-3" />
-                    {health.resources.networkStatus}
-                  </Badge>
-                  {health.resources.isSimulated && <Badge variant="amber">SIMULATED OVERRIDE</Badge>}
-                </div>
-              ) : null
+              <Link to="/management/sessions" className="text-xs text-cyan-300 hover:underline">
+                View all
+              </Link>
             }
           />
 
-          {!health.resources ? (
+          {prioritizedSessions.length === 0 ? (
             <EmptyState
-              title="Resource telemetry unavailable"
-              description="Go Router (/api/resources/current) is offline or unreachable."
-              icon={<HardDrive className="w-5 h-5" />}
+              title="No Viva sessions yet"
+              description="Create a Viva session from approved Question Bank items to monitor live exams and routing."
+              icon={<Layers className="w-5 h-5" />}
             />
           ) : (
-            <>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div className="rounded-lg border border-border bg-elevated/60 p-3">
-                  <p className="text-[11px] text-muted">CPU Utilization</p>
-                  <p className="text-lg font-semibold text-ink mt-0.5">{health.resources.cpuUsage.toFixed(1)}%</p>
-                  <p className="text-[10px] text-muted">{health.resources.cpuPressure || 'Observed'}</p>
-                </div>
-                <div className="rounded-lg border border-border bg-elevated/60 p-3">
-                  <p className="text-[11px] text-muted">RAM Utilization</p>
-                  <p className="text-lg font-semibold text-ink mt-0.5">{health.resources.ramUsage.toFixed(1)}%</p>
-                  <p className="text-[10px] text-muted">{health.resources.ramPressure || 'Observed'}</p>
-                </div>
-                <div className="rounded-lg border border-border bg-elevated/60 p-3">
-                  <p className="text-[11px] text-muted">Available RAM</p>
-                  <p className="text-lg font-semibold text-ink mt-0.5">{health.resources.ramAvailableMb} MB</p>
-                  <p className="text-[10px] text-muted">
-                    {health.resources.ramAvailableMb >= 2048 ? 'High-cap feasible' : '< 2048 MB (lightweight mode)'}
-                  </p>
-                </div>
-                <div className="rounded-lg border border-border bg-elevated/60 p-3">
-                  <p className="text-[11px] text-muted">GPU / Network RTT</p>
-                  <p className="text-lg font-semibold text-ink mt-0.5">
-                    {health.resources.gpuAvailable ? 'GPU ON' : 'CPU-Only'}
-                  </p>
-                  <p className="text-[10px] text-muted">{formatMs(health.resources.latencyMs)} net latency</p>
-                </div>
-              </div>
-
-              <div className="h-48 w-full">
-                {samples.length < 2 ? (
-                  <div className="h-full flex items-center justify-center rounded-lg border border-dashed border-border text-xs text-muted">
-                    Collecting live host resource samples every 5s ({samples.length}/2 samples)...
+            <div className="divide-y divide-border">
+              {prioritizedSessions.map((s) => (
+                <div
+                  key={s.sessionId}
+                  className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Link
+                        to={`/management/sessions/${s.sessionId}`}
+                        className="font-mono font-medium text-violet-300 hover:underline"
+                      >
+                        {s.sessionId}
+                      </Link>
+                      <SessionStatusBadge status={s.status} />
+                      <span className="text-[11px] text-muted font-mono">{s.studentId}</span>
+                    </div>
+                    <p className="text-xs text-ink truncate mt-0.5">{s.topic}</p>
                   </div>
-                ) : (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={samples} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
-                      <defs>
-                        <linearGradient id="cpuGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.35} />
-                          <stop offset="95%" stopColor="#06b6d4" stopOpacity={0} />
-                        </linearGradient>
-                        <linearGradient id="ramGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.35} />
-                          <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0} />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid stroke="rgba(148,163,184,0.1)" vertical={false} />
-                      <XAxis dataKey="time" tick={{ fontSize: 10, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                      <YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: '#0d111a',
-                          borderColor: 'rgba(148,163,184,0.2)',
-                          borderRadius: '10px',
-                          fontSize: '12px',
-                        }}
-                      />
-                      <Area type="monotone" dataKey="cpu" name="CPU %" stroke="#06b6d4" fill="url(#cpuGrad)" strokeWidth={2} />
-                      <Area type="monotone" dataKey="ram" name="RAM %" stroke="#8b5cf6" fill="url(#ramGrad)" strokeWidth={2} />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                )}
-              </div>
-            </>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[10px] font-mono text-muted">
+                      {formatTimestamp(s.startedAt || s.createdAt)}
+                    </span>
+                    <Link
+                      to={`/management/sessions/${s.sessionId}`}
+                      className="rounded-md border border-border bg-elevated hover:bg-subtle px-2.5 py-1 text-[11px] text-ink"
+                    >
+                      Inspect
+                    </Link>
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
         </Panel>
       </div>
 
-      {/* C. Routing Intelligence + A. Live Activity Feed */}
+      {/* Concise Routing Summary + Live Activity Stream */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <Panel className="lg:col-span-6 p-4 space-y-4">
           <SectionHeader
-            title="Routing Intelligence Distribution"
-            subtitle="Decisions returned by Go Router (/api/routing/live/history)"
+            title="AI Routing Snapshot"
+            subtitle="Live execution distribution across Local, Cache, Groq Cloud, and Fallback"
             action={
               <Link to="/management/routing" className="text-xs text-violet-300 hover:underline">
-                Inspect Flow
+                Open Viva Routing Journey
               </Link>
             }
           />
-          {(historyQuery.data?.history ?? []).length === 0 ? (
+
+          {!latestDecision && pathTotals.total === 0 ? (
             <EmptyState
-              title="No routing history yet"
-              description="Submit an answer, upload a proctoring snapshot, or test workloads in Routing Intelligence to observe live decisions."
+              title="No routing activity yet"
+              description="Live decisions from Question Bank and Student Viva sessions will summarize here automatically."
               icon={<GitBranch className="w-5 h-5" />}
             />
           ) : (
-            <div className="space-y-4">
-              <div className="h-44 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={pathDistribution} margin={{ top: 8, right: 8, left: -24, bottom: 0 }}>
-                    <CartesianGrid stroke="rgba(148,163,184,0.1)" vertical={false} />
-                    <XAxis dataKey="short" tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#94a3b8' }} axisLine={false} tickLine={false} />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: '#0d111a',
-                        borderColor: 'rgba(148,163,184,0.2)',
-                        borderRadius: '10px',
-                        fontSize: '12px',
-                      }}
-                    />
-                    <Bar dataKey="count" name="Decisions" radius={[6, 6, 0, 0]}>
-                      {pathDistribution.map((entry) => (
-                        <Cell key={entry.path} fill={entry.color} />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
+            <div className="space-y-3.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div className="rounded-lg border border-border bg-elevated/55 px-3 py-2">
+                  <span className="text-[10px] text-muted">Local AI</span>
+                  <p className="text-base font-semibold font-mono text-violet-300">{pathTotals.local}</p>
+                </div>
+                <div className="rounded-lg border border-border bg-elevated/55 px-3 py-2">
+                  <span className="text-[10px] text-muted">Cache Hits</span>
+                  <p className="text-base font-semibold font-mono text-emerald-300">{pathTotals.cache}</p>
+                </div>
+                <div className="rounded-lg border border-border bg-elevated/55 px-3 py-2">
+                  <span className="text-[10px] text-muted">Cloud (Groq)</span>
+                  <p className="text-base font-semibold font-mono text-sky-300">{pathTotals.cloud}</p>
+                </div>
+                <div className="rounded-lg border border-border bg-elevated/55 px-3 py-2">
+                  <span className="text-[10px] text-muted">Fallback</span>
+                  <p className="text-base font-semibold font-mono text-amber-300">{pathTotals.fallback}</p>
+                </div>
               </div>
 
-              <div className="divide-y divide-border border-t border-border">
-                {recentDecisions.map((d) => (
-                  <div key={d.requestId} className="py-2 flex items-center justify-between gap-2 text-xs">
-                    <div className="min-w-0">
-                      <p className="font-mono text-[11px] text-ink truncate">{d.requestId}</p>
-                      <p className="text-[11px] text-muted truncate">{d.reasoning}</p>
+              {latestDecision && (
+                <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[10px] uppercase tracking-wider font-semibold text-violet-300">
+                        Latest Live Route
+                      </span>
+                      <span className="font-mono text-[11px] text-ink">{latestDecision.requestId}</span>
+                      {latestDecision.cacheHit && <Badge variant="emerald">CACHE HIT</Badge>}
+                      {latestDecision.privacyRestricted && (
+                        <Badge variant="violet">
+                          <Lock className="w-3 h-3" />
+                          LOCAL ONLY
+                        </Badge>
+                      )}
+                      {latestDecision.fallbackUsed && <Badge variant="amber">FALLBACK</Badge>}
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-[11px] font-mono text-muted">{formatMs(d.latencyMs)}</span>
-                      <PathBadge path={d.selectedPath} />
-                    </div>
+                    <p className="text-[11px] text-muted truncate mt-0.5">{latestDecision.reasoning}</p>
                   </div>
-                ))}
-              </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[11px] font-mono text-cyan-300">
+                      {formatMs(latestDecision.routingLatencyMs ?? latestDecision.latencyMs)}
+                    </span>
+                    <PathBadge path={latestDecision.selectedPath} />
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </Panel>
@@ -541,7 +487,7 @@ export const DashboardPage: React.FC = () => {
         <Panel className="lg:col-span-6 p-4 space-y-4">
           <SectionHeader
             title="Live STOMP Activity Feed"
-            subtitle="Real-time events received on /topic/events"
+            subtitle="Real-time events from /topic/events"
             action={
               <Badge variant={health.wsStatus === 'CONNECTED' ? 'emerald' : 'amber'}>
                 <StatusDot state={health.wsStatus === 'CONNECTED' ? 'online' : 'offline'} pulse />
@@ -549,30 +495,29 @@ export const DashboardPage: React.FC = () => {
               </Badge>
             }
           />
+
           {events.length === 0 ? (
             <EmptyState
               title="Awaiting live WebSocket events"
-              description="Once a session starts, answers are submitted, or proctoring snapshots are analyzed, Spring Boot will broadcast live STOMP events here."
+              description="Live events appear here automatically as sessions start, proctoring runs, and answers are graded."
               icon={<Activity className="w-5 h-5" />}
             />
           ) : (
-            <div className="max-h-80 overflow-y-auto divide-y divide-border">
-              {events.slice(0, 20).map((ev, i) => (
-                <div key={`${ev.timestamp}-${ev.requestId}-${i}`} className="py-2.5 flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="cyan">{ev.eventType}</Badge>
-                      {ev.sessionId && (
-                        <Link
-                          to={`/management/sessions/${ev.sessionId}`}
-                          className="font-mono text-[11px] text-violet-300 hover:underline truncate"
-                        >
-                          {ev.sessionId}
-                        </Link>
-                      )}
-                    </div>
+            <div className="max-h-56 overflow-y-auto divide-y divide-border">
+              {events.slice(0, 10).map((ev, i) => (
+                <div key={`${ev.timestamp}-${ev.requestId}-${i}`} className="py-2 flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex items-center gap-2 flex-wrap">
+                    <Badge variant="cyan">{ev.eventType}</Badge>
+                    {ev.sessionId && (
+                      <Link
+                        to={`/management/sessions/${ev.sessionId}`}
+                        className="font-mono text-[11px] text-violet-300 hover:underline truncate"
+                      >
+                        {ev.sessionId}
+                      </Link>
+                    )}
                     {ev.requestId && (
-                      <p className="text-[11px] text-muted font-mono mt-1">Ref: {ev.requestId}</p>
+                      <span className="text-[11px] text-muted font-mono">{ev.requestId}</span>
                     )}
                   </div>
                   <span className="text-[11px] text-muted shrink-0 font-mono">

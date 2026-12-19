@@ -179,6 +179,9 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
     await waitFor(() => {
       expect(screen.getByText('Infrastructure Command Center')).toBeInTheDocument();
     });
+    expect(screen.getAllByText('AI Router').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('Analytics')).not.toBeInTheDocument();
+    expect(screen.queryByText('Settings')).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('Viva Sessions'));
     await waitFor(() => {
       expect(screen.getByText('New Session')).toBeInTheDocument();
@@ -395,6 +398,64 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
       expect(screen.getAllByText('Host selected LIGHTWEIGHT_LOCAL under RAM constraint').length).toBeGreaterThanOrEqual(1);
       expect(screen.getByText('RAM < 2048 MB')).toBeInTheDocument();
       expect(screen.getByText('Score: 0.910')).toBeInTheDocument();
+    });
+  });
+
+  it('traces full Viva session routing journey with plain-English explanations in RoutingPage', async () => {
+    seedManagementAuth();
+    vi.spyOn(endpoints, 'getAllSessions').mockResolvedValue([
+      {
+        sessionId: 'SES-JOURNEY-1',
+        studentId: 'STU-101',
+        topic: 'Operating Systems',
+        status: 'ACTIVE',
+        startedAt: new Date().toISOString(),
+        endedAt: null,
+        createdAt: new Date().toISOString(),
+        questions: [],
+      },
+    ]);
+    vi.spyOn(endpoints, 'getSessionRoutingTimeline').mockResolvedValue([
+      {
+        requestId: 'REQ-J1',
+        workloadType: 'FACE_DETECTION',
+        complexity: 'LOW',
+        priority: 'HIGH',
+        selectedPath: 'LIGHTWEIGHT_LOCAL',
+        reasoning: 'Student vision task routed locally',
+        privacyRestricted: true,
+        latencyMs: 32,
+        estimatedCost: 0,
+        cacheHit: false,
+        cpuUsage: 20,
+        ramUsage: 45,
+        networkStatus: 'GOOD',
+        timestamp: new Date().toISOString(),
+      },
+      {
+        requestId: 'REQ-J2',
+        workloadType: 'ANSWER_EVALUATION',
+        complexity: 'HIGH',
+        priority: 'HIGH',
+        selectedPath: 'CACHE',
+        reasoning: 'Exact cache match from Go LRU cache',
+        cacheHit: true,
+        latencyMs: 1,
+        estimatedCost: 0,
+        cpuUsage: 20,
+        ramUsage: 45,
+        networkStatus: 'GOOD',
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+
+    renderWithProviders(<RoutingPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Complete Routing Timeline · SES-JOURNEY-1/i)).toBeInTheDocument();
+      expect(screen.getByText('Face Presence Check')).toBeInTheDocument();
+      expect(screen.getAllByText('Semantic Answer Grading').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/LRU Cache/i).length).toBeGreaterThanOrEqual(1);
     });
   });
 

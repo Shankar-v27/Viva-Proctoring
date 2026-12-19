@@ -3,7 +3,6 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
-  BarChart3,
   Bell,
   BookOpen,
   ChevronRight,
@@ -18,7 +17,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
-  Settings,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -44,9 +42,7 @@ const BASE_NAV_ITEMS = [
   { to: '/management/proctoring', label: 'Proctoring', icon: ShieldCheck },
   { to: '/management/evaluation', label: 'AI Evaluation', icon: Sparkles },
   { to: '/management/routing', label: 'AI Router', icon: GitBranch },
-  { to: '/management/analytics', label: 'Analytics', icon: BarChart3 },
   { to: '/management/reports', label: 'Reports', icon: FileText },
-  { to: '/management/settings', label: 'Settings', icon: Settings },
 ];
 
 const ROUTE_TITLES: Record<string, string> = {
@@ -59,9 +55,7 @@ const ROUTE_TITLES: Record<string, string> = {
   proctoring: 'Proctoring',
   evaluation: 'AI Evaluation',
   routing: 'AI Router',
-  analytics: 'System Analytics',
   reports: 'Reports',
-  settings: 'Settings',
   users: 'User Accounts',
 };
 
@@ -320,7 +314,7 @@ export const ManagementShell: React.FC = () => {
               </kbd>
             </button>
 
-            <Link to="/management/settings" className="hidden sm:flex items-center gap-1.5">
+            <Link to="/management/routing" className="hidden sm:flex items-center gap-1.5" title="Open Live AI Router">
               <Badge variant={health.springBootUp ? 'emerald' : 'rose'}>
                 <StatusDot state={health.springBootUp ? 'online' : 'offline'} pulse={health.springBootUp} />
                 API

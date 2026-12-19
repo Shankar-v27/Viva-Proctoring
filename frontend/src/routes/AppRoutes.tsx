@@ -17,9 +17,7 @@ import { MonitoringPage } from '@/features/monitoring/MonitoringPage';
 import { ProctoringPage } from '@/features/proctoring/ProctoringPage';
 import { EvaluationPage } from '@/features/evaluation/EvaluationPage';
 import { RoutingPage } from '@/features/routing/RoutingPage';
-import { AnalyticsPage } from '@/features/analytics/AnalyticsPage';
 import { ReportsPage } from '@/features/reports/ReportsPage';
-import { SettingsPage } from '@/features/settings/SettingsPage';
 import { StudentDashboardPage } from '@/features/student-portal/StudentDashboardPage';
 import { StudentResultsPage } from '@/features/student-portal/StudentResultsPage';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
@@ -113,14 +111,6 @@ export const AppRoutes: React.FC = () => (
         }
       />
       <Route
-        path="analytics"
-        element={
-          <ErrorBoundary>
-            <AnalyticsPage />
-          </ErrorBoundary>
-        }
-      />
-      <Route
         path="reports"
         element={
           <ErrorBoundary>
@@ -133,14 +123,6 @@ export const AppRoutes: React.FC = () => (
         element={
           <ErrorBoundary>
             <ReportsPage />
-          </ErrorBoundary>
-        }
-      />
-      <Route
-        path="settings"
-        element={
-          <ErrorBoundary>
-            <SettingsPage />
           </ErrorBoundary>
         }
       />
