@@ -705,7 +705,8 @@ export const LiveExamPage: React.FC = () => {
           });
           queryClient.invalidateQueries({ queryKey: ['proctoring', sessionId] });
         }
-      } catch {
+      } catch (err) {
+        console.warn('Image upload failed for focus violation, falling back to event record:', err);
         await recordProctoringEvent({
           sessionId,
           eventType: violationType,
@@ -713,7 +714,7 @@ export const LiveExamPage: React.FC = () => {
           description: mgmtDesc,
         })
           .then(() => queryClient.invalidateQueries({ queryKey: ['proctoring', sessionId] }))
-          .catch(() => undefined);
+          .catch((fallbackErr) => console.error('Failed to record focus violation:', fallbackErr));
       }
     };
 

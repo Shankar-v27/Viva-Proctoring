@@ -131,9 +131,11 @@ class Settings(BaseSettings):
             "um",
             "uh",
             "uhm",
+            "uh-huh",
             "er",
             "erm",
             "hmm",
+            "mhm",
             "ah",
             "like",
             "you know",
@@ -146,7 +148,7 @@ class Settings(BaseSettings):
         validation_alias="FILLER_WORDS",
     )
     pause_threshold_ms: int = Field(
-        default=700, validation_alias="PAUSE_THRESHOLD_MS"
+        default=600, validation_alias="PAUSE_THRESHOLD_MS"
     )
 
     # Follow-up generation settings (optional local llama.cpp GGUF)

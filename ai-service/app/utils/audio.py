@@ -235,9 +235,18 @@ def measure_audio_silence_gaps(
     if frame_rms.size == 0:
         return {"pauseCount": 0, "longestPauseMs": 0, "activeSpeechMs": 0}
 
-    p90 = float(np.percentile(frame_rms, 90))
-    # Silence floor adapts to background room hum while staying robust on quiet laptop mics.
-    speech_thresh = max(0.012, min(0.06, p90 * 0.14))
+    p15 = float(np.percentile(frame_rms, 15))
+    p85 = float(np.percentile(frame_rms, 85))
+    if p85 < 0.015:
+        return {"pauseCount": 0, "longestPauseMs": 0, "activeSpeechMs": 0}
+
+    # If recording has clear dynamic range (speech + pauses), separate room noise floor from speech.
+    # For steady continuous tones/speech with no pauses (p85 close to p15), keep a low absolute floor.
+    if p85 > p15 * 1.45:
+        speech_thresh = max(0.022, p15 * 1.65, p15 + (p85 - p15) * 0.20)
+    else:
+        speech_thresh = 0.015
+
     voiced = frame_rms >= speech_thresh
     voiced_indices = np.flatnonzero(voiced)
     if voiced_indices.size == 0:

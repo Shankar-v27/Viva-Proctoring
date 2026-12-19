@@ -141,7 +141,7 @@ class SpeechService:
                 except Exception:
                     audio_input = str(audio_path)
 
-                def _run_whisper(use_vad: bool) -> tuple[List[SpeechSegment], List[str], List[float], Any]:
+                def _run_whisper(use_vad: bool) -> tuple[List[SpeechSegment], List[str], List[float], Any, int, int]:
                     if supports_tuned_args:
                         kwargs: dict[str, Any] = {
                             "language": lang_arg,
@@ -152,6 +152,8 @@ class SpeechService:
                             "no_speech_threshold": 0.6,
                             "vad_filter": use_vad,
                         }
+                        if "word_timestamps" in transcribe_params:
+                            kwargs["word_timestamps"] = True
                         if use_vad:
                             kwargs["vad_parameters"] = {
                                 "threshold": 0.35,
@@ -175,10 +177,29 @@ class SpeechService:
                     run_segments: List[SpeechSegment] = []
                     run_texts: List[str] = []
                     run_confs: List[float] = []
+                    word_pause_count = 0
+                    word_longest_pause_ms = 0
+                    prev_word_end: Optional[float] = None
+                    pause_thresh_ms = self.settings.pause_threshold_ms
+
                     for idx, seg in enumerate(segments_iter):
                         seg_text = (seg.text or "").strip()
                         if seg_text:
                             run_texts.append(seg_text)
+                        seg_words = getattr(seg, "words", None) or []
+                        for w in seg_words:
+                            w_start = getattr(w, "start", None)
+                            w_end = getattr(w, "end", None)
+                            if w_start is None or w_end is None:
+                                continue
+                            if prev_word_end is not None:
+                                gap_ms = int(round((float(w_start) - prev_word_end) * 1000.0))
+                                if gap_ms >= pause_thresh_ms:
+                                    word_pause_count += 1
+                                    if gap_ms > word_longest_pause_ms:
+                                        word_longest_pause_ms = gap_ms
+                            prev_word_end = max(prev_word_end, float(w_end)) if prev_word_end is not None else float(w_end)
+
                         avg_lp = getattr(seg, "avg_logprob", None)
                         no_sp = getattr(seg, "no_speech_prob", None)
                         if avg_lp is not None:
@@ -193,9 +214,9 @@ class SpeechService:
                                 noSpeechProb=round(float(no_sp), 4) if no_sp is not None else None,
                             )
                         )
-                    return run_segments, run_texts, run_confs, run_info
+                    return run_segments, run_texts, run_confs, run_info, word_pause_count, word_longest_pause_ms
 
-                segments, text_parts, confidences, info = _run_whisper(use_vad=True)
+                segments, text_parts, confidences, info, word_pauses, word_longest_ms = _run_whisper(use_vad=True)
 
                 # If Silero VAD clipped quiet audible laptop mic speech, retry once without VAD
                 if (
@@ -204,7 +225,18 @@ class SpeechService:
                     and rms_energy >= 0.004
                     and duration_ms >= 400
                 ):
-                    segments, text_parts, confidences, info = _run_whisper(use_vad=False)
+                    segments, text_parts, confidences, info, word_pauses, word_longest_ms = _run_whisper(use_vad=False)
+
+                if word_pauses > 0:
+                    if gap_metrics is None:
+                        gap_metrics = {
+                            "pauseCount": word_pauses,
+                            "longestPauseMs": word_longest_ms,
+                            "activeSpeechMs": max(0, duration_ms - word_longest_ms),
+                        }
+                    else:
+                        gap_metrics["pauseCount"] = max(gap_metrics["pauseCount"], word_pauses)
+                        gap_metrics["longestPauseMs"] = max(gap_metrics["longestPauseMs"], word_longest_ms)
             except ModelUnavailableError:
                 raise
             except Exception as exc:
