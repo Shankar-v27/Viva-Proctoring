@@ -181,6 +181,8 @@ export const ProctoringPage: React.FC = () => {
                   className="w-full rounded-lg border border-border bg-elevated px-2.5 py-2 text-ink"
                 >
                   <option value="FACE_ABSENT">FACE_DETECTION</option>
+                  <option value="FACE_OCCLUDED">FACE_OCCLUSION_DETECTION</option>
+                  <option value="LOOKING_AWAY">LOOKING_AWAY / HEAD_POSE</option>
                   <option value="MULTIPLE_FACE">MULTIPLE_FACE_DETECTION</option>
                   <option value="UNAUTHORIZED_OBJECT">OBJECT_DETECTION</option>
                   <option value="IDENTITY_VERIFIED">IDENTITY_VERIFICATION</option>
@@ -308,6 +310,8 @@ export const ProctoringPage: React.FC = () => {
                 [
                   { id: 'ALL', label: `All (${allEvents.length})` },
                   { id: 'FACE_ABSENT', label: `Face Absent (${countByType('FACE_ABSENT')})` },
+                  { id: 'FACE_OCCLUDED', label: `Face Hidden (${countByType('FACE_OCCLUDED')})` },
+                  { id: 'LOOKING_AWAY', label: `Looking Away (${countByType('LOOKING_AWAY')})` },
                   { id: 'MULTIPLE_FACE', label: `Multi-Face (${countByType('MULTIPLE_FACE')})` },
                   { id: 'UNAUTHORIZED_OBJECT', label: `Object (${countByType('UNAUTHORIZED_OBJECT')})` },
                   { id: 'TAB_SWITCH', label: `Tab Switch (${countByType('TAB_SWITCH')})` },

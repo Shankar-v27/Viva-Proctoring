@@ -457,4 +457,50 @@ class BackendIntegrationHardeningTest {
         mockMvc.perform(get("/api/viva/sessions/" + sessionId))
                 .andExpect(status().isNotFound());
     }
+
+    @Test
+    void testFaceOccludedAndLookingAwayProctoringEventsPersistCleanly() throws Exception {
+        String studentId = "STU-POSE-OCC";
+        studentService.createStudent(new CreateStudentRequest(studentId, "Meera Nair"));
+        var session = sessionService.createSession(new CreateSessionRequest(studentId, "Networks", List.of()));
+        sessionService.startSession(session.getSessionId());
+
+        MockMultipartFile frameFile = new MockMultipartFile(
+                "image", "frame.jpg", "image/jpeg", new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0x00}
+        );
+
+        VisionAnalysisResponse occResp = new VisionAnalysisResponse(false, 1, List.of(), 0.88, "FACE_OCCLUDED");
+        occResp.setFacePresent(true);
+        occResp.setFaceOccluded(true);
+        occResp.setOcclusionReason("LOWER_FACE_COVERED");
+        when(pythonAIClient.analyzeVision(any(), any())).thenReturn(occResp);
+
+        mockMvc.perform(multipart("/api/proctoring/analyze")
+                        .file(frameFile)
+                        .param("sessionId", session.getSessionId())
+                        .param("eventType", "FACE_OCCLUDED"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.eventType").value("FACE_OCCLUDED"))
+                .andExpect(jsonPath("$.severity").value("WARNING"));
+
+        VisionAnalysisResponse awayResp = new VisionAnalysisResponse(false, 1, List.of(), 0.91, "LOOKING_AWAY");
+        awayResp.setFacePresent(true);
+        awayResp.setFaceOccluded(false);
+        awayResp.setLookingAway(true);
+        awayResp.setGazeDirection("RIGHT");
+        when(pythonAIClient.analyzeVision(any(), any())).thenReturn(awayResp);
+
+        mockMvc.perform(multipart("/api/proctoring/analyze")
+                        .file(frameFile)
+                        .param("sessionId", session.getSessionId())
+                        .param("eventType", "LOOKING_AWAY"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.eventType").value("LOOKING_AWAY"))
+                .andExpect(jsonPath("$.severity").value("WARNING"));
+
+        var saved = proctoringEventRepository.findBySessionIdOrderByTimestampAsc(session.getSessionId());
+        assertEquals(2, saved.size());
+        assertEquals("FACE_OCCLUDED", saved.get(0).getEventType().name());
+        assertEquals("LOOKING_AWAY", saved.get(1).getEventType().name());
+    }
 }

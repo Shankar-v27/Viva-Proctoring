@@ -137,6 +137,8 @@ export const MonitoringPage: React.FC = () => {
         ev.severity === 'WARNING' ||
         ev.severity === 'CRITICAL' ||
         ev.eventType === 'MULTIPLE_FACE' ||
+        ev.eventType === 'FACE_OCCLUDED' ||
+        ev.eventType === 'LOOKING_AWAY' ||
         ev.eventType === 'UNAUTHORIZED_OBJECT' ||
         ev.eventType === 'IDENTITY_FAILED' ||
         ev.eventType === 'TAB_SWITCH' ||

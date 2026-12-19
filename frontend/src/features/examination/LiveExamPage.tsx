@@ -121,6 +121,8 @@ export const LiveExamPage: React.FC = () => {
   const latestFrameBlobRef = useRef<Blob | null>(null);
   const tickCountRef = useRef(0);
   const absenceStartRef = useRef<number | null>(null);
+  const occludedStartRef = useRef<number | null>(null);
+  const lookingAwayStartRef = useRef<number | null>(null);
   const multiFaceStreakRef = useRef(0);
   const lastIncidentAtRef = useRef<Record<string, number>>({});
 
@@ -193,6 +195,8 @@ export const LiveExamPage: React.FC = () => {
     setFocusLockActive(false);
     activeAlertsRef.current = {};
     absenceStartRef.current = null;
+    occludedStartRef.current = null;
+    lookingAwayStartRef.current = null;
     multiFaceStreakRef.current = 0;
   }, [sessionId]);
 
@@ -588,7 +592,64 @@ export const LiveExamPage: React.FC = () => {
       }
 
       if (checkType === 'FACE_ABSENT') {
-        if (faceCount === 0) {
+        const isFaceOccluded = Boolean(va.faceOccluded) || va.status === 'FACE_OCCLUDED';
+        const isLookingAway = !isFaceOccluded && (Boolean(va.lookingAway) || va.status === 'LOOKING_AWAY');
+
+        if (faceCount > 1) {
+          absenceStartRef.current = null;
+          occludedStartRef.current = null;
+          lookingAwayStartRef.current = null;
+          multiFaceStreakRef.current += 1;
+          if (multiFaceStreakRef.current >= 2) {
+            await persistConfirmedIncident(
+              'MULTIPLE_FACE',
+              faceCount > 2 ? 'CRITICAL' : 'WARNING',
+              `Confirmed multiple faces visible (${faceCount} faces) [${Math.round(e2eMs)}ms]`,
+              'Multiple Faces Detected',
+              'More than one face was detected on camera. Ensure only the candidate is visible.'
+            );
+          }
+        } else if (isFaceOccluded) {
+          absenceStartRef.current = null;
+          lookingAwayStartRef.current = null;
+          multiFaceStreakRef.current = 0;
+          if (occludedStartRef.current == null) {
+            occludedStartRef.current = now;
+          } else {
+            const occMs = now - occludedStartRef.current;
+            if (occMs >= 1500) {
+              const reasonTag = va.occlusionReason ? ` (${va.occlusionReason})` : '';
+              await persistConfirmedIncident(
+                'FACE_OCCLUDED',
+                'WARNING',
+                `Student hid/covered face for ${(occMs / 1000).toFixed(1)}s${reasonTag} [${Math.round(e2eMs)}ms]`,
+                'Face Hidden / Covered',
+                'Your face appears covered by your hands or an object. Keep your face clearly visible to the camera.'
+              );
+            }
+          }
+        } else if (isLookingAway) {
+          absenceStartRef.current = null;
+          occludedStartRef.current = null;
+          multiFaceStreakRef.current = 0;
+          if (lookingAwayStartRef.current == null) {
+            lookingAwayStartRef.current = now;
+          } else {
+            const awayMs = now - lookingAwayStartRef.current;
+            if (awayMs >= 1500) {
+              const dirTag = va.gazeDirection ? `gaze=${va.gazeDirection}` : 'head turned away';
+              await persistConfirmedIncident(
+                'LOOKING_AWAY',
+                'WARNING',
+                `Student looking away from screen for ${(awayMs / 1000).toFixed(1)}s (${dirTag}) [${Math.round(e2eMs)}ms]`,
+                'Look at the Screen',
+                'You appear to be turning your head away from the screen. Please keep your eyes and face toward the exam screen.'
+              );
+            }
+          }
+        } else if (faceCount === 0) {
+          occludedStartRef.current = null;
+          lookingAwayStartRef.current = null;
           multiFaceStreakRef.current = 0;
           if (absenceStartRef.current == null) {
             absenceStartRef.current = now;
@@ -606,22 +667,11 @@ export const LiveExamPage: React.FC = () => {
           }
         } else {
           absenceStartRef.current = null;
-          if (faceCount > 1) {
-            multiFaceStreakRef.current += 1;
-            if (multiFaceStreakRef.current >= 2) {
-              await persistConfirmedIncident(
-                'MULTIPLE_FACE',
-                faceCount > 2 ? 'CRITICAL' : 'WARNING',
-                `Confirmed multiple faces visible (${faceCount} faces) [${Math.round(e2eMs)}ms]`,
-                'Multiple Faces Detected',
-                'More than one face was detected on camera. Ensure only the candidate is visible.'
-              );
-            }
-          } else {
-            multiFaceStreakRef.current = 0;
-            activeAlertsRef.current.face = undefined;
-            syncAlertBanner();
-          }
+          occludedStartRef.current = null;
+          lookingAwayStartRef.current = null;
+          multiFaceStreakRef.current = 0;
+          activeAlertsRef.current.face = undefined;
+          syncAlertBanner();
         }
       }
     } catch {

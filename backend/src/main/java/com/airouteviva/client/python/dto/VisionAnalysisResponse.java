@@ -15,6 +15,12 @@ public class VisionAnalysisResponse {
     private Integer facesDetected;
     private Boolean multipleFaces;
     private Boolean facePresent;
+    private Boolean faceOccluded;
+    private Boolean lookingAway;
+    private String occlusionReason;
+    private String gazeDirection;
+    private Double headYawDeg;
+    private Double headPitchDeg;
     private String method;
     private String reason;
     private Double processingTimeMs;
@@ -94,6 +100,54 @@ public class VisionAnalysisResponse {
 
     public void setFacePresent(Boolean facePresent) {
         this.facePresent = facePresent;
+    }
+
+    public Boolean getFaceOccluded() {
+        return faceOccluded;
+    }
+
+    public void setFaceOccluded(Boolean faceOccluded) {
+        this.faceOccluded = faceOccluded;
+    }
+
+    public Boolean getLookingAway() {
+        return lookingAway;
+    }
+
+    public void setLookingAway(Boolean lookingAway) {
+        this.lookingAway = lookingAway;
+    }
+
+    public String getOcclusionReason() {
+        return occlusionReason;
+    }
+
+    public void setOcclusionReason(String occlusionReason) {
+        this.occlusionReason = occlusionReason;
+    }
+
+    public String getGazeDirection() {
+        return gazeDirection;
+    }
+
+    public void setGazeDirection(String gazeDirection) {
+        this.gazeDirection = gazeDirection;
+    }
+
+    public Double getHeadYawDeg() {
+        return headYawDeg;
+    }
+
+    public void setHeadYawDeg(Double headYawDeg) {
+        this.headYawDeg = headYawDeg;
+    }
+
+    public Double getHeadPitchDeg() {
+        return headPitchDeg;
+    }
+
+    public void setHeadPitchDeg(Double headPitchDeg) {
+        this.headPitchDeg = headPitchDeg;
     }
 
     public String getMethod() {

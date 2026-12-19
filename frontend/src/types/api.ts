@@ -162,6 +162,8 @@ export type ProctoringEventType =
   | 'IDENTITY_VERIFIED'
   | 'IDENTITY_FAILED'
   | 'FACE_ABSENT'
+  | 'FACE_OCCLUDED'
+  | 'LOOKING_AWAY'
   | 'MULTIPLE_FACE'
   | 'UNAUTHORIZED_OBJECT'
   | 'TAB_SWITCH'
@@ -390,6 +392,12 @@ export interface VisionAnalysisPayload {
   facesDetected?: number;
   multipleFaces?: boolean;
   facePresent?: boolean;
+  faceOccluded?: boolean;
+  lookingAway?: boolean;
+  occlusionReason?: string | null;
+  gazeDirection?: string | null;
+  headYawDeg?: number | null;
+  headPitchDeg?: number | null;
   method?: string;
   reason?: string;
   processingTimeMs?: number;

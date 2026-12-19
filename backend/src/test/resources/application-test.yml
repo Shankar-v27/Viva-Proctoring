@@ -17,6 +17,7 @@ spring:
     locations: classpath:db/migration
 
 app:
+  strict-offline-mode: true
   security:
     jwt:
       secret: test-jwt-secret-key-for-ai-route-viva-testing-2026-minimum-32-bytes

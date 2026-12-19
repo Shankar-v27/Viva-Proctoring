@@ -1,4 +1,4 @@
-﻿import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
@@ -62,6 +62,8 @@ export const ReportsPage: React.FC = () => {
         ev.severity === 'WARNING' ||
         ev.severity === 'CRITICAL' ||
         ev.eventType === 'MULTIPLE_FACE' ||
+        ev.eventType === 'FACE_OCCLUDED' ||
+        ev.eventType === 'LOOKING_AWAY' ||
         ev.eventType === 'UNAUTHORIZED_OBJECT' ||
         ev.eventType === 'TAB_SWITCH' ||
         ev.eventType === 'FULLSCREEN_EXIT' ||
@@ -87,6 +89,8 @@ export const ReportsPage: React.FC = () => {
       unresolvedCount,
       identityStatus: identityVerified ? 'Verified' : identityFailed ? 'Failed' : 'Not Recorded',
       faceAbsentCount: countOf('FACE_ABSENT'),
+      faceOccludedCount: countOf('FACE_OCCLUDED'),
+      lookingAwayCount: countOf('LOOKING_AWAY'),
       multiFaceCount: countOf('MULTIPLE_FACE'),
       objectCount: countOf('UNAUTHORIZED_OBJECT'),
       tabSwitchCount: countOf('TAB_SWITCH') + countOf('FULLSCREEN_EXIT'),
@@ -356,7 +360,7 @@ export const ReportsPage: React.FC = () => {
               title={`Proctoring & Integrity Summary (${proctoringSummary.flagged.length} flagged incident${proctoringSummary.flagged.length === 1 ? '' : 's'})`}
               subtitle="Routine frame checks excluded; only flagged incidents and resolution statuses are listed"
             />
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs print-avoid-break">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs print-avoid-break">
               <div className="rounded-lg border border-border bg-elevated/60 p-2.5">
                 <p className="text-[11px] text-muted">Identity Check</p>
                 <p className="font-semibold text-ink">{proctoringSummary.identityStatus}</p>
@@ -364,6 +368,12 @@ export const ReportsPage: React.FC = () => {
               <div className="rounded-lg border border-border bg-elevated/60 p-2.5">
                 <p className="text-[11px] text-muted">Face Absent</p>
                 <p className="font-mono font-semibold text-ink">{proctoringSummary.faceAbsentCount}</p>
+              </div>
+              <div className="rounded-lg border border-border bg-elevated/60 p-2.5">
+                <p className="text-[11px] text-muted">Face Hidden / Looking Away</p>
+                <p className="font-mono font-semibold text-ink">
+                  {proctoringSummary.faceOccludedCount} / {proctoringSummary.lookingAwayCount}
+                </p>
               </div>
               <div className="rounded-lg border border-border bg-elevated/60 p-2.5">
                 <p className="text-[11px] text-muted">Multiple Faces</p>

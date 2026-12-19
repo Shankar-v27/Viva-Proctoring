@@ -34,6 +34,12 @@ class VisionAnalysisResponse(BaseModel):
     facesDetected: int = 0
     multipleFaces: bool = False
     facePresent: bool = False
+    faceOccluded: bool = False
+    lookingAway: bool = False
+    occlusionReason: Optional[str] = None
+    gazeDirection: Optional[str] = None
+    headYawDeg: Optional[float] = None
+    headPitchDeg: Optional[float] = None
     timestamp: str
     method: Optional[str] = None
     reason: Optional[str] = None

@@ -250,3 +250,122 @@ def test_object_detection_real_yolox_onnx_when_present(client):
     assert "person" in data["detectedObjects"]
     assert data["model"] == Path(settings.vision_object_onnx_path).name
     assert data["processingTimeMs"] > 0
+
+
+def test_face_occlusion_detected_for_lower_eyes_and_person_cover(client, monkeypatch):
+    import cv2
+    from app.services.vision_service import VisionService
+
+    raw_img = cv2.imread(str(FIXTURES / "single_face.jpg"))
+    assert raw_img is not None
+    h, w = raw_img.shape[:2]
+
+    # Locate face bbox first
+    yunet = cv2.FaceDetectorYN.create(
+        str(Path(__file__).resolve().parents[1] / "models" / "face_detection_yunet_2023mar.onnx"),
+        "",
+        (w, h),
+        0.5,
+        0.3,
+        5000,
+    )
+    _, dets = yunet.detect(raw_img)
+    assert dets is not None and len(dets) > 0
+    fx, fy, fw, fh = [int(v) for v in dets[0][:4]]
+
+    # 1. Cover lower face (hand/object over mouth + nose)
+    lower_occ = raw_img.copy()
+    cv2.rectangle(lower_occ, (fx - 4, fy + int(fh * 0.44)), (fx + fw + 4, fy + fh + 4), (150, 175, 205), -1)
+    _, enc_low = cv2.imencode(".jpg", lower_occ)
+    resp_low = client.post(
+        "/vision/analyze",
+        json={"workloadType": "FACE_DETECTION", "imageBase64": base64.b64encode(enc_low.tobytes()).decode("ascii")},
+    )
+    assert resp_low.status_code == 200
+    d_low = resp_low.json()
+    assert d_low["faceOccluded"] is True
+    assert d_low["status"] == "FACE_OCCLUDED"
+    assert d_low["occlusionReason"] == "LOWER_FACE_COVERED"
+
+    # 2. Cover eyes (hand/object over eyes)
+    eyes_occ = raw_img.copy()
+    cv2.rectangle(eyes_occ, (fx - 4, fy), (fx + fw + 4, fy + int(fh * 0.54)), (150, 175, 205), -1)
+    _, enc_eyes = cv2.imencode(".jpg", eyes_occ)
+    resp_eyes = client.post(
+        "/vision/analyze",
+        json={"workloadType": "FACE_DETECTION", "imageBase64": base64.b64encode(enc_eyes.tobytes()).decode("ascii")},
+    )
+    assert resp_eyes.status_code == 200
+    d_eyes = resp_eyes.json()
+    assert d_eyes["faceOccluded"] is True
+    assert d_eyes["status"] == "FACE_OCCLUDED"
+    assert d_eyes["occlusionReason"] == "EYES_COVERED"
+
+    # 3. Full face covered so YuNet sees 0 faces while YOLOX sees person in seat
+    monkeypatch.setattr(
+        VisionService,
+        "_detect_faces_internal",
+        lambda self, image, prefer_high_capability=False: ([], [], "opencv-yunet-mock"),
+    )
+    monkeypatch.setattr(
+        VisionService,
+        "_detect_objects_yolox",
+        lambda self, image: ([{"label": "person", "classId": 0, "confidence": 0.91, "bbox": [40, 20, 180, 240]}], "yolox_tiny.onnx"),
+    )
+    resp_full = client.post(
+        "/vision/analyze",
+        json={"workloadType": "FACE_DETECTION", "imageBase64": _b64("single_face.jpg")},
+    )
+    assert resp_full.status_code == 200
+    d_full = resp_full.json()
+    assert d_full["faceOccluded"] is True
+    assert d_full["status"] == "FACE_OCCLUDED"
+
+
+def test_head_pose_looking_away_and_frontal_center(client, monkeypatch):
+    from app.services.vision_service import VisionService
+
+    # Normal straight face -> CENTER, lookingAway False
+    resp_center = client.post(
+        "/vision/analyze",
+        json={"workloadType": "FACE_DETECTION", "imageBase64": _b64("single_face.jpg")},
+    )
+    assert resp_center.status_code == 200
+    dc = resp_center.json()
+    assert dc["lookingAway"] is False
+    assert dc["faceOccluded"] is False
+    assert dc["gazeDirection"] == "CENTER"
+
+    # Turned head (nose shifted strongly right relative to eye/mouth center)
+    turned_face = {
+        "label": "face",
+        "confidence": 0.91,
+        "bbox": [110, 40, 60, 70],
+        "landmarks": [
+            [128, 63],  # viewer-left eye
+            [148, 63],  # viewer-right eye
+            [147, 78],  # nose shifted near viewer-right eye
+            [129, 90],  # mouth left
+            [147, 89],  # mouth right
+        ],
+    }
+    monkeypatch.setattr(
+        VisionService,
+        "_detect_faces_internal",
+        lambda self, image, prefer_high_capability=False: ([turned_face], [None], "opencv-yunet-mock"),
+    )
+    monkeypatch.setattr(
+        VisionService,
+        "_assess_face_occlusion",
+        lambda self, image, face_dict: (False, None),
+    )
+
+    resp_away = client.post(
+        "/vision/analyze",
+        json={"workloadType": "FACE_DETECTION", "imageBase64": _b64("single_face.jpg")},
+    )
+    assert resp_away.status_code == 200
+    da = resp_away.json()
+    assert da["lookingAway"] is True
+    assert da["status"] == "LOOKING_AWAY"
+    assert da["gazeDirection"] == "RIGHT"

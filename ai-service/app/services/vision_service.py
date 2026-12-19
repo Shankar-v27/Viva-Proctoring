@@ -40,6 +40,17 @@ class VisionService:
 
     _yunet_lock = threading.Lock()
     _sface_lock = threading.Lock()
+    # Generic 3D face landmarks (mm) matching YuNet 5-point order: right_eye, left_eye, nose_tip, right_mouth, left_mouth
+    _HEAD_MODEL_3D = np.array(
+        [
+            [-32.0, -34.0, -30.0],
+            [32.0, -34.0, -30.0],
+            [0.0, 0.0, 0.0],
+            [-25.0, 32.0, -25.0],
+            [25.0, 32.0, -25.0],
+        ],
+        dtype=np.float64,
+    )
 
     def __init__(self, settings: Settings, registry: ModelRegistry) -> None:
         self.settings = settings
@@ -487,6 +498,234 @@ class VisionService:
         model_name = Path(self.settings.vision_object_onnx_path).name
         return detections, model_name
 
+    @staticmethod
+    def _bbox_iou(box_a: List[int], box_b: List[int]) -> float:
+        ax1, ay1, aw, ah = box_a
+        bx1, by1, bw, bh = box_b
+        ax2, ay2 = ax1 + aw, ay1 + ah
+        bx2, by2 = bx1 + bw, by1 + bh
+        ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+        ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+        if ix2 <= ix1 or iy2 <= iy1:
+            return 0.0
+        inter = float((ix2 - ix1) * (iy2 - iy1))
+        min_area = float(max(1, min(aw * ah, bw * bh)))
+        return inter / min_area
+
+    def _estimate_head_pose_and_gaze(
+        self, image: np.ndarray, face_dict: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Compute 3D head yaw/pitch and 2D facial symmetry from YuNet 5-point landmarks."""
+        landmarks = face_dict.get("landmarks") or []
+        bbox = face_dict.get("bbox") or [0, 0, 0, 0]
+        if len(landmarks) < 5 or bbox[2] < 16 or bbox[3] < 16:
+            return {
+                "lookingAway": False,
+                "gazeDirection": "CENTER",
+                "headYawDeg": 0.0,
+                "headPitchDeg": 0.0,
+            }
+
+        h, w = image.shape[:2]
+        bx, by, bw, bh = [float(v) for v in bbox]
+        rx, ry = float(landmarks[0][0]), float(landmarks[0][1])
+        lx, ly = float(landmarks[1][0]), float(landmarks[1][1])
+        nx, ny = float(landmarks[2][0]), float(landmarks[2][1])
+        rmx, rmy = float(landmarks[3][0]), float(landmarks[3][1])
+        lmx, lmy = float(landmarks[4][0]), float(landmarks[4][1])
+
+        # Normalize 2D landmark symmetry ratios
+        eye_mid_x = (rx + lx) / 2.0
+        eye_mid_y = (ry + ly) / 2.0
+        mouth_mid_x = (rmx + lmx) / 2.0
+        mouth_mid_y = (rmy + lmy) / 2.0
+        eye_dist = abs(lx - rx)
+        mouth_width = abs(lmx - rmx)
+
+        yaw_eye_ratio = (nx - eye_mid_x) / max(eye_dist, bw * 0.22, 1.0)
+        yaw_mouth_ratio = (nx - mouth_mid_x) / max(mouth_width, bw * 0.20, 1.0)
+        eye_bw_ratio = eye_dist / max(bw, 1.0)
+        eye_to_mouth_y = max(mouth_mid_y - eye_mid_y, bh * 0.18, 1.0)
+        pitch_ratio = (ny - eye_mid_y) / eye_to_mouth_y
+
+        yaw_deg = 0.0
+        pitch_deg = 0.0
+        focal = float(max(w, 1))
+        cam_matrix = np.array(
+            [[focal, 0.0, w / 2.0], [0.0, focal, h / 2.0], [0.0, 0.0, 1.0]],
+            dtype=np.float64,
+        )
+        pts_2d = np.array(landmarks[:5], dtype=np.float64)
+        ok, rvec, _tvec = cv2.solvePnP(
+            self._HEAD_MODEL_3D,
+            pts_2d,
+            cam_matrix,
+            np.zeros((4, 1), dtype=np.float64),
+            flags=cv2.SOLVEPNP_SQPNP,
+        )
+        if ok:
+            rmat, _ = cv2.Rodrigues(rvec)
+            angles, _, _, _, _, _ = cv2.RQDecomp3x3(rmat)
+            pitch_deg = round(float(angles[0]), 1)
+            yaw_deg = round(float(angles[1]), 1)
+
+        combined_yaw = 0.5 * (abs(yaw_eye_ratio) + abs(yaw_mouth_ratio))
+        same_yaw_dir = (yaw_eye_ratio * yaw_mouth_ratio) >= -0.02
+
+        gaze_dir = "CENTER"
+        looking_away = False
+
+        # Horizontal head turn (left / right away from camera/screen)
+        if (
+            abs(yaw_deg) >= 28.0
+            and ((same_yaw_dir and combined_yaw >= 0.34) or abs(yaw_eye_ratio) >= 0.42 or eye_bw_ratio < 0.29)
+        ) or abs(yaw_eye_ratio) >= 0.55:
+            looking_away = True
+            gaze_dir = "RIGHT" if yaw_eye_ratio > 0 else "LEFT"
+        # Strong vertical pitch away from screen (looking far down at lap/notes or up at ceiling)
+        elif (pitch_deg <= -24.0 and pitch_ratio >= 0.80) or pitch_ratio >= 0.92:
+            looking_away = True
+            gaze_dir = "DOWN"
+        elif (pitch_deg >= 26.0 and pitch_ratio <= 0.22) or pitch_ratio <= 0.14:
+            looking_away = True
+            gaze_dir = "UP"
+
+        return {
+            "lookingAway": looking_away,
+            "gazeDirection": gaze_dir,
+            "headYawDeg": yaw_deg,
+            "headPitchDeg": pitch_deg,
+        }
+
+    def _assess_face_occlusion(
+        self, image: np.ndarray, face_dict: Dict[str, Any]
+    ) -> Tuple[bool, Optional[str]]:
+        """Detect partial face hiding (hand/object covering eyes or mouth/nose) via CLAHE patch contrast + object overlap."""
+        landmarks = face_dict.get("landmarks") or []
+        bbox = face_dict.get("bbox") or [0, 0, 0, 0]
+        conf = float(face_dict.get("confidence") or 0.0)
+        bx, by, bw, bh = [int(v) for v in bbox]
+        if bw < 20 or bh < 20:
+            return False, None
+
+        h, w = image.shape[:2]
+        x1, y1 = max(0, bx), max(0, by)
+        x2, y2 = min(w, bx + bw), min(h, by + bh)
+        if x2 - x1 < 16 or y2 - y1 < 16:
+            return False, None
+
+        if len(landmarks) >= 5:
+            gray = cv2.cvtColor(image[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY)
+            roi_112 = cv2.resize(gray, (112, 112), interpolation=cv2.INTER_AREA)
+            clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
+            norm_roi = clahe.apply(roi_112)
+
+            def _map_pt(pt: List[int]) -> Tuple[float, float]:
+                return (
+                    (float(pt[0]) - bx) / max(float(bw), 1.0) * 112.0,
+                    (float(pt[1]) - by) / max(float(bh), 1.0) * 112.0,
+                )
+
+            def _patch_std(cx: float, cy: float, rw: float, rh: float) -> float:
+                px1, px2 = max(0, int(cx - rw)), min(112, int(cx + rw))
+                py1, py2 = max(0, int(cy - rh)), min(112, int(cy + rh))
+                if px2 <= px1 or py2 <= py1:
+                    return 0.0
+                return float(np.std(norm_roi[py1:py2, px1:px2]))
+
+            re_x, re_y = _map_pt(landmarks[0])
+            le_x, le_y = _map_pt(landmarks[1])
+            n_x, n_y = _map_pt(landmarks[2])
+            rm_x, rm_y = _map_pt(landmarks[3])
+            lm_x, lm_y = _map_pt(landmarks[4])
+
+            re_std = _patch_std(re_x, re_y, 16, 11)
+            le_std = _patch_std(le_x, le_y, 16, 11)
+            nose_std = _patch_std(n_x, n_y, 15, 13)
+            mouth_std = _patch_std((rm_x + lm_x) / 2.0, (rm_y + lm_y) / 2.0, 24, 13)
+            avg_eye_std = 0.5 * (re_std + le_std)
+
+            if (re_std < 11.0 and le_std < 11.0) or (
+                avg_eye_std < 14.0 and mouth_std >= 20.0 and avg_eye_std < 0.38 * mouth_std
+            ):
+                return True, "EYES_COVERED"
+
+            if (mouth_std < 10.0 and nose_std < 10.0) or (
+                mouth_std < 12.5 and avg_eye_std >= 20.0 and mouth_std < 0.34 * avg_eye_std
+            ):
+                return True, "LOWER_FACE_COVERED"
+
+        # If YuNet confidence dropped noticeably, inspect if a handheld object overlaps the face region
+        if conf < 0.72:
+            try:
+                objs, _ = self._detect_objects_yolox(image)
+                for obj in objs:
+                    if obj.get("label") != "person" and self._bbox_iou(bbox, obj.get("bbox") or [0, 0, 0, 0]) >= 0.25:
+                        return True, f"OBJECT_OVER_FACE:{obj['label']}"
+            except ModelUnavailableError:
+                pass
+
+        return False, None
+
+    def _inspect_zero_face_with_person(
+        self, image: np.ndarray
+    ) -> Tuple[bool, bool, Optional[str], Optional[str], List[Dict[str, Any]]]:
+        """Distinguish hidden/occluded face vs extreme head turn vs genuine absence when YuNet finds 0 faces."""
+        try:
+            objs, _ = self._detect_objects_yolox(image)
+        except ModelUnavailableError:
+            return False, False, None, None, []
+
+        h, w = image.shape[:2]
+        unauthorized = [o for o in objs if o.get("label") != "person"]
+        persons = [
+            o
+            for o in objs
+            if o.get("label") == "person"
+            and (o.get("bbox") or [0, 0, 0, 0])[2] >= int(w * 0.14)
+            and (o.get("bbox") or [0, 0, 0, 0])[3] >= int(h * 0.22)
+            and (o.get("bbox") or [0, 0, 0, 0])[1] < int(h * 0.75)
+        ]
+
+        if not persons and not unauthorized:
+            return False, False, None, None, []
+
+        # If a prohibited object (book/phone/remote) appears while face disappeared, treat as object blocking face
+        if unauthorized and persons:
+            return True, False, f"OBJECT_BLOCKING_FACE:{unauthorized[0]['label']}", None, objs
+
+        if persons:
+            # Check sensitive profile YuNet on upper head crop of largest person before classifying as occlusion
+            persons.sort(key=lambda o: (o["bbox"][2] * o["bbox"][3]), reverse=True)
+            px, py, pw, ph = [int(v) for v in persons[0]["bbox"]]
+            hx1 = max(0, px)
+            hy1 = max(0, py)
+            hx2 = min(w, px + pw)
+            hy2 = min(h, py + max(32, int(ph * 0.42)))
+            head_crop = image[hy1:hy2, hx1:hx2]
+            yunet = self._load_yunet_detector()
+            if yunet is not None and head_crop.size > 0 and head_crop.shape[0] >= 24 and head_crop.shape[1] >= 24:
+                with self._yunet_lock:
+                    yunet.setInputSize((head_crop.shape[1], head_crop.shape[0]))
+                    if hasattr(yunet, "setScoreThreshold"):
+                        yunet.setScoreThreshold(0.28)
+                    _, raw = yunet.detect(head_crop)
+                    if hasattr(yunet, "setScoreThreshold"):
+                        yunet.setScoreThreshold(float(self.settings.vision_face_confidence_threshold))
+                if raw is not None and len(raw) > 0:
+                    det = raw[0]
+                    face_dict = {
+                        "bbox": [int(det[0]), int(det[1]), int(det[2]), int(det[3])],
+                        "landmarks": [[int(det[4 + i * 2]), int(det[5 + i * 2])] for i in range(5)],
+                    }
+                    pose = self._estimate_head_pose_and_gaze(head_crop, face_dict)
+                    if pose["lookingAway"]:
+                        return False, True, None, pose["gazeDirection"], objs
+
+            return True, False, "FACE_HIDDEN_OR_COVERED", None, objs
+
+        return False, False, None, None, []
+
     def analyze(
         self,
         *,
@@ -500,7 +739,13 @@ class VisionService:
         timestamp = datetime.now(timezone.utc).isoformat()
         prefer_high = (execution_path or "").upper() == "HIGHER_CAPABILITY_LOCAL"
 
-        if workload_type in {"FACE_DETECTION", "MULTIPLE_FACE_DETECTION", "STUDENT_ABSENCE_DETECTION"}:
+        if workload_type in {
+            "FACE_DETECTION",
+            "MULTIPLE_FACE_DETECTION",
+            "STUDENT_ABSENCE_DETECTION",
+            "FACE_OCCLUSION_DETECTION",
+            "HEAD_POSE_DETECTION",
+        }:
             faces, _rows, model_name = self._detect_faces_internal(image, prefer_high_capability=prefer_high)
             face_count = len(faces)
             multiple_faces = face_count > 1
@@ -510,6 +755,34 @@ class VisionService:
                 if face_count > 0
                 else 0.0
             )
+
+            face_occluded = False
+            looking_away = False
+            occlusion_reason: Optional[str] = None
+            gaze_direction: Optional[str] = "CENTER" if face_count == 1 else None
+            head_yaw_deg: Optional[float] = None
+            head_pitch_deg: Optional[float] = None
+            extra_detected_objects: List[str] = []
+
+            if face_count == 1:
+                face_occluded, occlusion_reason = self._assess_face_occlusion(image, faces[0])
+                pose = self._estimate_head_pose_and_gaze(image, faces[0])
+                gaze_direction = pose["gazeDirection"]
+                head_yaw_deg = pose["headYawDeg"]
+                head_pitch_deg = pose["headPitchDeg"]
+                if not face_occluded:
+                    looking_away = bool(pose["lookingAway"])
+            elif face_count == 0 and workload_type != "STUDENT_ABSENCE_DETECTION":
+                (
+                    face_occluded,
+                    looking_away,
+                    occlusion_reason,
+                    gaze_direction,
+                    extra_objs,
+                ) = self._inspect_zero_face_with_person(image)
+                if extra_objs:
+                    extra_detected_objects = sorted({o["label"] for o in extra_objs})
+
             if workload_type == "MULTIPLE_FACE_DETECTION":
                 status = (
                     "MULTIPLE_FACES_DETECTED"
@@ -519,24 +792,36 @@ class VisionService:
             elif workload_type == "STUDENT_ABSENCE_DETECTION":
                 status = "NO_FACE_DETECTED" if not face_present else ("MULTIPLE_FACES_DETECTED" if multiple_faces else "FACE_DETECTED")
             else:
-                status = (
-                    "MULTIPLE_FACES_DETECTED"
-                    if multiple_faces
-                    else ("FACE_DETECTED" if face_present else "NO_FACE_DETECTED")
-                )
+                if multiple_faces:
+                    status = "MULTIPLE_FACES_DETECTED"
+                elif face_occluded:
+                    status = "FACE_OCCLUDED"
+                elif looking_away:
+                    status = "LOOKING_AWAY"
+                elif face_present:
+                    status = "FACE_DETECTED"
+                else:
+                    status = "NO_FACE_DETECTED"
 
             elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
             return VisionAnalysisResponse(
-                verified=face_count == 1,
+                verified=(face_count == 1 and not face_occluded and not looking_away),
                 faceCount=face_count,
-                detectedObjects=[],
+                detectedObjects=extra_detected_objects,
                 confidence=avg_conf,
                 status=status,
                 workloadType=workload_type,
                 facesDetected=face_count,
                 multipleFaces=multiple_faces,
                 facePresent=face_present,
+                faceOccluded=face_occluded,
+                lookingAway=looking_away,
+                occlusionReason=occlusion_reason,
+                gazeDirection=gaze_direction,
+                headYawDeg=head_yaw_deg,
+                headPitchDeg=head_pitch_deg,
                 timestamp=timestamp,
+                reason=occlusion_reason or (f"HEAD_TURNED_{gaze_direction}" if looking_away and gaze_direction else None),
                 detections=faces,
                 processingTimeMs=elapsed_ms,
                 model=model_name,

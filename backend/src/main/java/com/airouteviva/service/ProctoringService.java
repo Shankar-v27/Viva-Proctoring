@@ -254,14 +254,31 @@ public class ProctoringService {
             } else if (aiWorkload == WorkloadType.MULTIPLE_FACE_DETECTION
                     || aiWorkload == WorkloadType.FACE_DETECTION
                     || aiWorkload == WorkloadType.STUDENT_ABSENCE_DETECTION) {
-                if (faceCount == 0) {
-                    resolvedType = ProctoringEventType.FACE_ABSENT;
-                    resolvedSeverity = EventSeverity.WARNING;
-                    resolvedDesc = "No face detected in webcam frame";
-                } else if (faceCount > 1 || Boolean.TRUE.equals(vr.getMultipleFaces())) {
+                boolean faceOccluded = Boolean.TRUE.equals(vr.getFaceOccluded()) || "FACE_OCCLUDED".equalsIgnoreCase(vr.getStatus());
+                boolean lookingAway = Boolean.TRUE.equals(vr.getLookingAway()) || "LOOKING_AWAY".equalsIgnoreCase(vr.getStatus());
+
+                if (faceCount > 1 || Boolean.TRUE.equals(vr.getMultipleFaces())) {
                     resolvedType = ProctoringEventType.MULTIPLE_FACE;
                     resolvedSeverity = faceCount > 2 ? EventSeverity.CRITICAL : EventSeverity.WARNING;
                     resolvedDesc = "Multiple faces detected (" + faceCount + ")";
+                } else if (faceOccluded) {
+                    resolvedType = ProctoringEventType.FACE_OCCLUDED;
+                    resolvedSeverity = EventSeverity.WARNING;
+                    String occDetail = vr.getOcclusionReason() != null && !vr.getOcclusionReason().isBlank()
+                            ? " (" + vr.getOcclusionReason() + ")"
+                            : "";
+                    resolvedDesc = "Face hidden or covered by hand/object" + occDetail;
+                } else if (lookingAway) {
+                    resolvedType = ProctoringEventType.LOOKING_AWAY;
+                    resolvedSeverity = EventSeverity.WARNING;
+                    String dir = vr.getGazeDirection() != null && !vr.getGazeDirection().isBlank()
+                            ? vr.getGazeDirection()
+                            : "AWAY";
+                    resolvedDesc = "Candidate turned head away from screen (gaze=" + dir + ")";
+                } else if (faceCount == 0) {
+                    resolvedType = ProctoringEventType.FACE_ABSENT;
+                    resolvedSeverity = EventSeverity.WARNING;
+                    resolvedDesc = "No face detected in webcam frame";
                 } else {
                     resolvedType = ProctoringEventType.NORMAL;
                     resolvedSeverity = EventSeverity.INFO;
@@ -469,7 +486,7 @@ public class ProctoringService {
     private WorkloadType mapEventToWorkload(ProctoringEventRequest req) {
         return switch (req.getEventType()) {
             case IDENTITY_VERIFIED, IDENTITY_FAILED -> WorkloadType.IDENTITY_VERIFICATION;
-            case FACE_ABSENT -> WorkloadType.FACE_DETECTION;
+            case FACE_ABSENT, FACE_OCCLUDED, LOOKING_AWAY -> WorkloadType.FACE_DETECTION;
             case MULTIPLE_FACE -> WorkloadType.MULTIPLE_FACE_DETECTION;
             case UNAUTHORIZED_OBJECT -> WorkloadType.OBJECT_DETECTION;
             default -> null;
