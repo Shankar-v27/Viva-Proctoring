@@ -33,12 +33,26 @@ import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 public class QuestionBankService {
 
     private static final Logger log = LoggerFactory.getLogger(QuestionBankService.class);
     private static final long MAX_PDF_BYTES = 25L * 1024 * 1024;
+    private static final Pattern NUMBERED_Q_PATTERN = Pattern.compile(
+            "^(?:Q(?:uestion)?\\s*[.#:-]?\\s*\\d+\\s*[).:\\-]|\\(?\\d{1,3}[).:\\-])\\s*(.+)$",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern ANSWER_PREFIX_PATTERN = Pattern.compile(
+            "^(?:Ans(?:wer)?|Expected(?:\\s+Answer)?|A|Key\\s*Points?|Solution)\\s*[:\\-]\\s*(.+)$",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern PAGE_NOISE_PATTERN = Pattern.compile(
+            "^(?:page\\s+\\d+(?:\\s+of\\s+\\d+)?|\\d+\\s*/\\s*\\d+|[-_=]{3,})$",
+            Pattern.CASE_INSENSITIVE
+    );
 
     private final QuestionBankDocumentRepository documentRepository;
     private final QuestionBankItemRepository questionRepository;
@@ -380,6 +394,235 @@ public class QuestionBankService {
         resp.setEstimatedCost(orch.getRoutingDecision().getEstimatedCost());
         resp.setQuestions(savedResponses);
         return resp;
+    }
+
+    /**
+     * Deterministically parses existing viva questions directly from an extracted PDF
+     * without invoking Ollama or external Cloud APIs.
+     */
+    @Transactional
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> importQuestionsFromPdf(String docId, Map<String, Object> options) {
+        QuestionBankDocument doc = documentRepository.findByDocId(docId.trim())
+                .orElseThrow(() -> new ResourceNotFoundException("Uploaded PDF not found: " + docId));
+        if (doc.getStatus() == DocumentStatus.FAILED || doc.getExtractedText() == null || doc.getExtractedText().isBlank()) {
+            throw new InvalidSessionStateException(
+                    "PDF document " + doc.getDocId() + " has no extracted text available for import"
+            );
+        }
+
+        Map<String, Object> opts = options != null ? options : Map.of();
+        String subject = strOrNull(opts.get("subject"));
+        if (subject == null) {
+            subject = doc.getSubject() != null && !doc.getSubject().isBlank() ? doc.getSubject() : "General";
+        }
+        String topic = strOrNull(opts.get("topic"));
+        if (topic == null) {
+            String baseName = doc.getOriginalFilename() != null ? doc.getOriginalFilename().replaceFirst("(?i)\\.pdf$", "") : doc.getDocId();
+            topic = truncate(baseName, 200);
+        }
+        QuestionDifficulty difficulty = QuestionDifficulty.MEDIUM;
+        String diffRaw = strOrNull(opts.get("difficulty"));
+        if (diffRaw != null) {
+            try {
+                difficulty = QuestionDifficulty.valueOf(diffRaw.toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException ignored) {
+                difficulty = QuestionDifficulty.MEDIUM;
+            }
+        }
+        String format = strOrNull(opts.get("questionFormat"));
+        format = format != null ? format.toUpperCase(Locale.ROOT) : "CONCEPTUAL";
+        double marks = doubleOrDefault(opts.get("marksPerQuestion"), 10.0);
+        if (marks <= 0) marks = 10.0;
+        boolean autoApprove = !Boolean.FALSE.equals(opts.get("autoApprove"));
+        Integer maxImportRaw = intOrNull(opts.get("maxImport"));
+        int maxImport = (maxImportRaw != null && maxImportRaw > 0) ? Math.min(maxImportRaw, 500) : 500;
+        String rubric = strOrNull(opts.get("evaluationRubric"));
+
+        List<ParsedPdfQuestion> parsed = parseQuestionsDeterministically(doc.getExtractedText(), maxImport);
+        if (parsed.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Could not detect numbered (1., Q1:) or '?'-ending questions in " + doc.getOriginalFilename()
+                            + ". Inspect Preview text or add manually."
+            );
+        }
+
+        Set<String> existingNorm = new HashSet<>();
+        for (QuestionBankItem existing : questionRepository.findBySourceDocumentIdOrderByCreatedAtAsc(doc.getDocId())) {
+            if (existing.getQuestionText() != null) {
+                existingNorm.add(normalizeQuestionKey(existing.getQuestionText()));
+            }
+        }
+
+        String actor = SecurityUtils.getCurrentUser().map(u -> u.getUsername()).orElse("management");
+        List<QuestionBankItemResponse> saved = new ArrayList<>();
+        int skippedDuplicates = 0;
+
+        for (ParsedPdfQuestion pq : parsed) {
+            String key = normalizeQuestionKey(pq.questionText());
+            if (existingNorm.contains(key)) {
+                skippedDuplicates++;
+                continue;
+            }
+            existingNorm.add(key);
+
+            String expectedAns = (pq.answerText() != null && !pq.answerText().isBlank())
+                    ? pq.answerText()
+                    : "Core technical definition, working principle, and practical viva example for: " + truncate(pq.questionText(), 300);
+
+            QuestionBankItem entity = new QuestionBankItem();
+            entity.setQuestionId("QB-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
+            entity.setSubject(truncate(subject, 128));
+            entity.setTopic(truncate(topic, 256));
+            entity.setDifficulty(difficulty);
+            entity.setQuestionFormat(format);
+            entity.setQuestionText(truncate(pq.questionText(), 2048));
+            entity.setExpectedAnswer(truncate(expectedAns, 4096));
+            entity.setMaxMarks(marks);
+            entity.setEvaluationRubric(rubric != null ? truncate(rubric, 2048) : null);
+            entity.setStatus(autoApprove ? QuestionStatus.APPROVED : QuestionStatus.DRAFT);
+            entity.setSourceType("PDF_IMPORT");
+            entity.setSourceDocumentId(doc.getDocId());
+            entity.setGenerationPath("DIRECT_PDF_IMPORT");
+            entity.setCreatedBy(actor);
+            if (autoApprove) {
+                entity.setApprovedBy(actor);
+            }
+            saved.add(mapItem(questionRepository.save(entity)));
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("docId", doc.getDocId());
+        result.put("filename", doc.getOriginalFilename());
+        result.put("detectedCount", parsed.size());
+        result.put("importedCount", saved.size());
+        result.put("skippedDuplicates", skippedDuplicates);
+        result.put("autoApproved", autoApprove);
+        result.put("questions", saved);
+        return result;
+    }
+
+    @Transactional
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> approveBulk(Map<String, Object> request) {
+        Map<String, Object> body = request != null ? request : Map.of();
+        String sourceDocId = strOrNull(body.get("sourceDocumentId"));
+        boolean approveAllDrafts = Boolean.TRUE.equals(body.get("approveAllDrafts"));
+        List<String> questionIds = body.get("questionIds") instanceof List<?> rawList
+                ? rawList.stream().filter(Objects::nonNull).map(Object::toString).toList()
+                : List.of();
+
+        List<QuestionBankItem> targets;
+        if (!questionIds.isEmpty()) {
+            targets = questionRepository.findByQuestionIdIn(questionIds);
+        } else if (sourceDocId != null) {
+            targets = questionRepository.findBySourceDocumentIdOrderByCreatedAtAsc(sourceDocId);
+        } else if (approveAllDrafts) {
+            targets = questionRepository.findByStatusOrderByCreatedAtDesc(QuestionStatus.DRAFT);
+        } else {
+            throw new IllegalArgumentException("Specify questionIds, sourceDocumentId, or approveAllDrafts=true");
+        }
+
+        String actor = SecurityUtils.getCurrentUser().map(u -> u.getUsername()).orElse("management");
+        List<QuestionBankItemResponse> approved = new ArrayList<>();
+        for (QuestionBankItem item : targets) {
+            if (item.getStatus() == QuestionStatus.DRAFT) {
+                item.setStatus(QuestionStatus.APPROVED);
+                item.setApprovedBy(actor);
+                approved.add(mapItem(questionRepository.save(item)));
+            }
+        }
+        return Map.of(
+                "approvedCount", approved.size(),
+                "questions", approved
+        );
+    }
+
+    private List<ParsedPdfQuestion> parseQuestionsDeterministically(String rawText, int maxImport) {
+        String normalized = rawText.replace("\r\n", "\n").replace('\r', '\n');
+        String[] lines = normalized.split("\n");
+
+        List<ParsedPdfQuestion> out = new ArrayList<>();
+        StringBuilder currentQ = null;
+        StringBuilder currentA = null;
+        boolean inAnswer = false;
+
+        for (String rawLine : lines) {
+            String line = rawLine.trim();
+            if (line.isEmpty() || PAGE_NOISE_PATTERN.matcher(line).matches()) {
+                if (inAnswer && line.isEmpty() && currentQ != null) {
+                    inAnswer = false;
+                }
+                continue;
+            }
+
+            Matcher qMatch = NUMBERED_Q_PATTERN.matcher(line);
+            if (qMatch.matches()) {
+                if (currentQ != null) {
+                    String qClean = cleanParsedLine(currentQ.toString());
+                    if (qClean.length() >= 8) {
+                        out.add(new ParsedPdfQuestion(qClean, currentA != null ? cleanParsedLine(currentA.toString()) : null));
+                        if (out.size() >= maxImport) {
+                            return out;
+                        }
+                    }
+                }
+                currentQ = new StringBuilder(qMatch.group(1).trim());
+                currentA = null;
+                inAnswer = false;
+                continue;
+            }
+
+            Matcher aMatch = ANSWER_PREFIX_PATTERN.matcher(line);
+            if (aMatch.matches() && currentQ != null) {
+                inAnswer = true;
+                if (currentA == null) {
+                    currentA = new StringBuilder(aMatch.group(1).trim());
+                } else {
+                    currentA.append(' ').append(aMatch.group(1).trim());
+                }
+                continue;
+            }
+
+            if (currentQ != null) {
+                if (inAnswer && currentA != null) {
+                    currentA.append(' ').append(line);
+                } else if (currentQ.length() < 450 && !line.matches("^(?:Unit|Module|Chapter|Section)\\s+\\d+.*$")) {
+                    currentQ.append(' ').append(line);
+                }
+            }
+        }
+
+        if (currentQ != null && out.size() < maxImport) {
+            String qClean = cleanParsedLine(currentQ.toString());
+            if (qClean.length() >= 8) {
+                out.add(new ParsedPdfQuestion(qClean, currentA != null ? cleanParsedLine(currentA.toString()) : null));
+            }
+        }
+
+        // Fallback for unnumbered PDFs containing bullet or plain '?' questions
+        if (out.isEmpty()) {
+            for (String rawLine : lines) {
+                String line = rawLine.replaceFirst("^[•\\-*]+\\s*", "").trim();
+                if (line.endsWith("?") && line.length() >= 12 && !PAGE_NOISE_PATTERN.matcher(line).matches()) {
+                    out.add(new ParsedPdfQuestion(cleanParsedLine(line), null));
+                    if (out.size() >= maxImport) break;
+                }
+            }
+        }
+
+        return out;
+    }
+
+    private static String cleanParsedLine(String raw) {
+        return raw.replaceAll("\\s+", " ").trim();
+    }
+
+    private static String normalizeQuestionKey(String text) {
+        return text.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
+    }
+
+    private record ParsedPdfQuestion(String questionText, String answerText) {
     }
 
     private String resolveSourceMaterial(GenerateQuestionsRequest req, String sourceType) {

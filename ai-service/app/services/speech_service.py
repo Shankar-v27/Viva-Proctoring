@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import math
 import time
 from pathlib import Path
@@ -9,7 +10,11 @@ from app.core.config import Settings
 from app.core.exceptions import ModelUnavailableError, ProcessingError
 from app.core.model_registry import ModelRegistry
 from app.models.responses import SpeechSegment, SpeechTranscriptionResponse
-from app.utils.audio import probe_audio_duration_ms, temporary_audio_file
+from app.utils.audio import (
+    decode_audio_to_16k_mono_float32,
+    probe_audio_duration_ms,
+    temporary_audio_file,
+)
 
 
 class SpeechService:
@@ -97,7 +102,17 @@ class SpeechService:
     ) -> SpeechTranscriptionResponse:
         start = time.perf_counter()
         key, model_size, mem_intensive = self._select_model_spec(execution_path)
-        model = self._load_whisper(key, model_size, mem_intensive)
+        try:
+            model = self._load_whisper(key, model_size, mem_intensive)
+        except ModelUnavailableError:
+            # Graceful local fallback when base.en isn't cached offline but tiny.en is available
+            if key != "speech_lightweight" and model_size != self.settings.speech_lightweight_model:
+                key = "speech_lightweight"
+                model_size = self.settings.speech_lightweight_model
+                mem_intensive = False
+                model = self._load_whisper(key, model_size, mem_intensive)
+            else:
+                raise
 
         with temporary_audio_file(audio_bytes, extension) as audio_path:
             measured_duration_ms = probe_audio_duration_ms(audio_path)
@@ -105,34 +120,84 @@ class SpeechService:
 
             try:
                 lang_arg = language.strip() if language and language.strip() else None
-                segments_iter, info = model.transcribe(
-                    str(audio_path),
-                    language=lang_arg,
-                    beam_size=1 if not mem_intensive else 3,
-                    vad_filter=True,
-                )
-                segments: List[SpeechSegment] = []
-                text_parts: List[str] = []
-                confidences: List[float] = []
+                transcribe_params = inspect.signature(model.transcribe).parameters
+                supports_tuned_args = "vad_parameters" in transcribe_params
 
-                for idx, seg in enumerate(segments_iter):
-                    seg_text = (seg.text or "").strip()
-                    if seg_text:
-                        text_parts.append(seg_text)
-                    avg_lp = getattr(seg, "avg_logprob", None)
-                    no_sp = getattr(seg, "no_speech_prob", None)
-                    if avg_lp is not None:
-                        confidences.append(min(1.0, max(0.0, math.exp(float(avg_lp)))))
-                    segments.append(
-                        SpeechSegment(
-                            id=idx,
-                            start=round(float(seg.start), 3),
-                            end=round(float(seg.end), 3),
-                            text=seg_text,
-                            avgLogprob=round(float(avg_lp), 4) if avg_lp is not None else None,
-                            noSpeechProb=round(float(no_sp), 4) if no_sp is not None else None,
+                audio_input: Any = str(audio_path)
+                rms_energy = 0.0
+                if supports_tuned_args:
+                    try:
+                        waveform, decoded_dur_ms, rms_energy = decode_audio_to_16k_mono_float32(audio_path)
+                        if getattr(waveform, "size", 0) > 0:
+                            audio_input = waveform
+                            if duration_ms == 0 and decoded_dur_ms > 0:
+                                duration_ms = decoded_dur_ms
+                    except Exception:
+                        audio_input = str(audio_path)
+
+                def _run_whisper(use_vad: bool) -> tuple[List[SpeechSegment], List[str], List[float], Any]:
+                    if supports_tuned_args:
+                        kwargs: dict[str, Any] = {
+                            "language": lang_arg,
+                            "beam_size": 5 if mem_intensive else 3,
+                            "best_of": 5 if mem_intensive else 3,
+                            "temperature": 0.0,
+                            "condition_on_previous_text": False,
+                            "no_speech_threshold": 0.6,
+                            "vad_filter": use_vad,
+                        }
+                        if use_vad:
+                            kwargs["vad_parameters"] = {
+                                "threshold": 0.35,
+                                "min_silence_duration_ms": 500,
+                                "speech_pad_ms": 250,
+                            }
+                        if lang_arg is None or lang_arg.lower().startswith("en"):
+                            kwargs["initial_prompt"] = (
+                                "Technical computer science and engineering viva examination answer."
+                            )
+                        segments_iter, run_info = model.transcribe(audio_input, **kwargs)
+                    else:
+                        segments_iter, run_info = model.transcribe(
+                            str(audio_path),
+                            language=lang_arg,
+                            beam_size=1 if not mem_intensive else 3,
+                            vad_filter=use_vad,
                         )
-                    )
+
+                    run_segments: List[SpeechSegment] = []
+                    run_texts: List[str] = []
+                    run_confs: List[float] = []
+                    for idx, seg in enumerate(segments_iter):
+                        seg_text = (seg.text or "").strip()
+                        if seg_text:
+                            run_texts.append(seg_text)
+                        avg_lp = getattr(seg, "avg_logprob", None)
+                        no_sp = getattr(seg, "no_speech_prob", None)
+                        if avg_lp is not None:
+                            run_confs.append(min(1.0, max(0.0, math.exp(float(avg_lp)))))
+                        run_segments.append(
+                            SpeechSegment(
+                                id=idx,
+                                start=round(float(seg.start), 3),
+                                end=round(float(seg.end), 3),
+                                text=seg_text,
+                                avgLogprob=round(float(avg_lp), 4) if avg_lp is not None else None,
+                                noSpeechProb=round(float(no_sp), 4) if no_sp is not None else None,
+                            )
+                        )
+                    return run_segments, run_texts, run_confs, run_info
+
+                segments, text_parts, confidences, info = _run_whisper(use_vad=True)
+
+                # If Silero VAD clipped quiet audible laptop mic speech, retry once without VAD
+                if (
+                    supports_tuned_args
+                    and not " ".join(text_parts).strip()
+                    and rms_energy >= 0.004
+                    and duration_ms >= 400
+                ):
+                    segments, text_parts, confidences, info = _run_whisper(use_vad=False)
             except ModelUnavailableError:
                 raise
             except Exception as exc:

@@ -14,4 +14,6 @@ public interface QuestionBankItemRepository extends JpaRepository<QuestionBankIt
     List<QuestionBankItem> findAllByOrderByCreatedAtDesc();
     List<QuestionBankItem> findByStatusOrderByCreatedAtDesc(QuestionStatus status);
     List<QuestionBankItem> findByQuestionIdIn(List<String> questionIds);
+    List<QuestionBankItem> findBySourceDocumentIdOrderByCreatedAtAsc(String sourceDocumentId);
+    List<QuestionBankItem> findBySourceDocumentIdAndStatusOrderByCreatedAtAsc(String sourceDocumentId, QuestionStatus status);
 }

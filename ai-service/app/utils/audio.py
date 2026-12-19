@@ -153,3 +153,56 @@ def probe_audio_duration_ms(audio_path: Path) -> int:
         raise InvalidRequestError(f"Unable to decode audio file: {exc}") from exc
 
     return 0
+
+
+def decode_audio_to_16k_mono_float32(audio_path: Path) -> Tuple[object, int, float]:
+    """Decode local audio container to normalized 16kHz mono float32 waveform for Whisper.
+
+    Returns (waveform_np, duration_ms, rms_energy). Raises InvalidRequestError if unreadable.
+    """
+    import numpy as np
+    import av
+
+    try:
+        resampler = av.audio.resampler.AudioResampler(format="flt", layout="mono", rate=16000)
+        chunks = []
+        with av.open(str(audio_path)) as container:
+            audio_streams = [s for s in container.streams if s.type == "audio"]
+            if not audio_streams:
+                raise InvalidRequestError("Audio file contains no audio stream")
+            for frame in container.decode(audio=0):
+                for out_frame in resampler.resample(frame):
+                    arr = out_frame.to_ndarray()
+                    if arr.ndim > 1:
+                        arr = arr.mean(axis=0)
+                    chunks.append(arr.astype(np.float32, copy=False))
+            for out_frame in resampler.resample(None):
+                arr = out_frame.to_ndarray()
+                if arr.ndim > 1:
+                    arr = arr.mean(axis=0)
+                chunks.append(arr.astype(np.float32, copy=False))
+    except InvalidRequestError:
+        raise
+    except Exception as exc:
+        raise InvalidRequestError(f"Unable to decode audio stream: {exc}") from exc
+
+    if not chunks:
+        return np.zeros(0, dtype=np.float32), 0, 0.0
+
+    samples = np.concatenate(chunks).astype(np.float32, copy=False)
+    if samples.size == 0:
+        return samples, 0, 0.0
+
+    duration_ms = int(round((samples.size / 16000.0) * 1000.0))
+
+    # Remove DC offset and measure raw RMS before normalization
+    samples = samples - float(np.mean(samples))
+    rms = float(np.sqrt(np.mean(np.square(samples))))
+    peak = float(np.max(np.abs(samples)))
+
+    # Gently boost quiet laptop microphone captures without amplifying pure silence
+    if rms >= 0.0015 and peak > 1e-5 and peak < 0.55:
+        gain = min(10.0, 0.70 / peak)
+        samples = np.clip(samples * gain, -1.0, 1.0).astype(np.float32, copy=False)
+
+    return samples, duration_ms, rms

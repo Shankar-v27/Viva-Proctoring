@@ -111,4 +111,19 @@ public class QuestionBankController {
     public ResponseEntity<QuestionGenerationResponse> generateQuestions(@Valid @RequestBody GenerateQuestionsRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(questionBankService.generateQuestions(request));
     }
+
+    @PostMapping("/pdfs/{docId}/import")
+    @Operation(summary = "Directly import existing questions from an extracted PDF without LLM/API")
+    public ResponseEntity<Map<String, Object>> importQuestionsFromPdf(
+            @PathVariable String docId,
+            @RequestBody(required = false) Map<String, Object> options
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(questionBankService.importQuestionsFromPdf(docId, options));
+    }
+
+    @PostMapping("/questions/approve-bulk")
+    @Operation(summary = "Bulk approve DRAFT question-bank items")
+    public ResponseEntity<Map<String, Object>> approveBulk(@RequestBody(required = false) Map<String, Object> request) {
+        return ResponseEntity.ok(questionBankService.approveBulk(request));
+    }
 }

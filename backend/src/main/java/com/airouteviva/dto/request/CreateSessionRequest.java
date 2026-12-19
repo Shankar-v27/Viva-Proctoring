@@ -18,6 +18,10 @@ public class CreateSessionRequest {
 
     private List<String> questionBankIds;
 
+    private String sourceDocumentId;
+
+    private Boolean randomizeFromBank;
+
     private Integer timeLimitMinutes;
 
     private Integer maxQuestions;
@@ -77,6 +81,22 @@ public class CreateSessionRequest {
 
     public void setQuestionBankIds(List<String> questionBankIds) {
         this.questionBankIds = questionBankIds;
+    }
+
+    public String getSourceDocumentId() {
+        return sourceDocumentId;
+    }
+
+    public void setSourceDocumentId(String sourceDocumentId) {
+        this.sourceDocumentId = sourceDocumentId;
+    }
+
+    public Boolean getRandomizeFromBank() {
+        return randomizeFromBank;
+    }
+
+    public void setRandomizeFromBank(Boolean randomizeFromBank) {
+        this.randomizeFromBank = randomizeFromBank;
     }
 
     public Integer getTimeLimitMinutes() {

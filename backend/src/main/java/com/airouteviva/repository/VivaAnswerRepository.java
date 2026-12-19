@@ -11,5 +11,6 @@ import java.util.Optional;
 public interface VivaAnswerRepository extends JpaRepository<VivaAnswer, Long> {
     Optional<VivaAnswer> findByAnswerId(String answerId);
     Optional<VivaAnswer> findByQuestionId(String questionId);
+    Optional<VivaAnswer> findTopByQuestionIdOrderBySubmittedAtDesc(String questionId);
     List<VivaAnswer> findByQuestionIdIn(List<String> questionIds);
 }
