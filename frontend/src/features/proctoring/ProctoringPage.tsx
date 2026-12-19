@@ -1,15 +1,16 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
-import { ImagePlus, ShieldCheck, Upload } from 'lucide-react';
+import { ImagePlus, ShieldCheck, Upload, Video, X } from 'lucide-react';
 import {
   analyzeProctoringImage,
-  getEvidenceDownloadUrl,
   getSessionProctoringEvents,
 } from '@/lib/api/endpoints';
 import { useKnownSessions } from '@/hooks/useKnownSessions';
+import { useVivaSocket } from '@/lib/websocket/VivaSocketProvider';
 import { useToast } from '@/hooks/useToast';
-import { extractErrorMessage } from '@/lib/api/client';
+import { apiClient, extractErrorMessage } from '@/lib/api/client';
+import { AuthenticatedEvidenceImage } from '@/components/ui/AuthenticatedEvidenceMedia';
 import { Badge, EmptyState, Panel, SectionHeader } from '@/components/ui/Primitives';
 import { PathBadge } from '@/components/routing/PathBadge';
 import { SeverityBadge } from '@/components/ui/SessionStatusBadge';
@@ -20,6 +21,7 @@ export const ProctoringPage: React.FC = () => {
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
   const { sessions } = useKnownSessions();
+  const { events: wsEvents } = useVivaSocket();
 
   const [sessionId, setSessionId] = useState<string>(sessions[0]?.sessionId ?? '');
   const activeSid = sessionId || sessions[0]?.sessionId || '';
@@ -30,12 +32,46 @@ export const ProctoringPage: React.FC = () => {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [refFile, setRefFile] = useState<File | null>(null);
   const [latestAnalysis, setLatestAnalysis] = useState<ProctoringEventResponse | null>(null);
+  const [modalMedia, setModalMedia] = useState<{
+    evidenceId: string;
+    url: string;
+    desc: string;
+    kind: 'image' | 'video';
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (modalMedia?.url && modalMedia.kind === 'video') {
+        URL.revokeObjectURL(modalMedia.url);
+      }
+    };
+  }, [modalMedia]);
 
   const eventsQuery = useQuery({
     queryKey: ['proctoring', activeSid],
     queryFn: () => getSessionProctoringEvents(activeSid),
     enabled: Boolean(activeSid),
+    refetchInterval: activeSid ? 5000 : false,
   });
+
+  useEffect(() => {
+    const latest = wsEvents[0];
+    if (latest && latest.eventType === 'PROCTORING_EVENT' && latest.sessionId === activeSid) {
+      queryClient.invalidateQueries({ queryKey: ['proctoring', activeSid] });
+    }
+  }, [wsEvents, activeSid, queryClient]);
+
+  const openClipPreview = async (clipEvidenceId: string, desc: string) => {
+    try {
+      const { data } = await apiClient.get<Blob>(`/api/proctoring/evidence/${encodeURIComponent(clipEvidenceId)}`, {
+        responseType: 'blob',
+      });
+      const url = URL.createObjectURL(data);
+      setModalMedia({ evidenceId: clipEvidenceId, url, desc, kind: 'video' });
+    } catch {
+      pushToast({ title: 'Could not load video clip', variant: 'error' });
+    }
+  };
 
   const analyzeMut = useMutation({
     mutationFn: async () => {
@@ -233,23 +269,38 @@ export const ProctoringPage: React.FC = () => {
               {(eventsQuery.data ?? []).map((ev) => (
                 <div key={ev.eventId} className="rounded-xl border border-border bg-elevated/55 overflow-hidden flex flex-col">
                   {ev.evidenceId && (
-                    <a
-                      href={getEvidenceDownloadUrl(ev.evidenceId)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="h-36 bg-black/50 overflow-hidden border-b border-border"
-                    >
-                      <img
-                        src={getEvidenceDownloadUrl(ev.evidenceId)}
+                    <div className="h-40 bg-black/60 overflow-hidden border-b border-border">
+                      <AuthenticatedEvidenceImage
+                        evidenceId={ev.evidenceId}
                         alt={ev.eventType}
                         className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
+                        onClick={(url, mime) =>
+                          setModalMedia({
+                            evidenceId: ev.evidenceId!,
+                            url,
+                            desc: ev.description,
+                            kind: mime.startsWith('video/') ? 'video' : 'image',
+                          })
+                        }
                       />
-                    </a>
+                    </div>
                   )}
                   <div className="p-3 space-y-1.5 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-ink">{ev.eventType}</span>
-                      <SeverityBadge severity={ev.severity} />
+                      <div className="flex items-center gap-1.5">
+                        {ev.clipEvidenceId && (
+                          <button
+                            type="button"
+                            onClick={() => openClipPreview(ev.clipEvidenceId!, `${ev.description} (Video Clip)`)}
+                            className="inline-flex items-center gap-1 rounded border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[10px] text-violet-200 hover:bg-violet-500/20"
+                          >
+                            <Video className="w-2.5 h-2.5" />
+                            Clip
+                          </button>
+                        )}
+                        <SeverityBadge severity={ev.severity} />
+                      </div>
                     </div>
                     <p className="text-[11px] text-muted">{ev.description}</p>
                     <div className="flex items-center justify-between text-[10px] font-mono text-muted pt-1">
@@ -263,6 +314,42 @@ export const ProctoringPage: React.FC = () => {
           )}
         </Panel>
       </div>
+
+      {modalMedia && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setModalMedia(null)}
+        >
+          <div
+            className="max-w-2xl w-full rounded-2xl border border-border bg-surface p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-ink font-mono">{modalMedia.evidenceId}</p>
+                <p className="text-xs text-muted truncate">{modalMedia.desc}</p>
+              </div>
+              <button type="button" onClick={() => setModalMedia(null)} className="p-1 text-muted hover:text-ink">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {modalMedia.kind === 'video' ? (
+              <video
+                src={modalMedia.url}
+                controls
+                autoPlay
+                className="w-full max-h-[70vh] rounded-xl border border-border bg-black"
+              />
+            ) : (
+              <img
+                src={modalMedia.url}
+                alt={modalMedia.evidenceId}
+                className="w-full max-h-[70vh] object-contain rounded-xl border border-border bg-black"
+              />
+            )}
+          </div>
+        </div>
+      )}
     </motion.div>
   );
 };

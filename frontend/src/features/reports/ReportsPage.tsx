@@ -3,7 +3,8 @@ import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import { FileText, Printer } from 'lucide-react';
-import { getEvidenceDownloadUrl, getSessionReport } from '@/lib/api/endpoints';
+import { getSessionReport } from '@/lib/api/endpoints';
+import { AuthenticatedEvidenceImage } from '@/components/ui/AuthenticatedEvidenceMedia';
 import { useKnownSessions } from '@/hooks/useKnownSessions';
 import { extractErrorMessage } from '@/lib/api/client';
 import { Badge, EmptyState, Panel, SectionHeader, SkeletonBlock, UnavailableNotice } from '@/components/ui/Primitives';
@@ -206,14 +207,13 @@ export const ReportsPage: React.FC = () => {
                     </div>
                     <p className="text-[11px] text-muted">{ev.description}</p>
                     {ev.evidenceId && (
-                      <a
-                        href={getEvidenceDownloadUrl(ev.evidenceId)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-[11px] text-cyan-300 hover:underline font-mono block"
-                      >
-                        Download Evidence ({ev.evidenceId})
-                      </a>
+                      <div className="h-32 rounded-lg overflow-hidden border border-border bg-black/50">
+                        <AuthenticatedEvidenceImage
+                          evidenceId={ev.evidenceId}
+                          alt={ev.eventType}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
                     )}
                   </div>
                 ))}

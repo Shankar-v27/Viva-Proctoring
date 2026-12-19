@@ -138,7 +138,8 @@ export const MonitoringPage: React.FC = () => {
         ev.severity === 'CRITICAL' ||
         ev.eventType === 'MULTIPLE_FACE' ||
         ev.eventType === 'UNAUTHORIZED_OBJECT' ||
-        ev.eventType === 'IDENTITY_FAILED'
+        ev.eventType === 'IDENTITY_FAILED' ||
+        ev.eventType === 'TAB_SWITCH'
     );
   }, [proctoringQuery.data]);
 
