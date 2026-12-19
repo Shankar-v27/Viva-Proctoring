@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Maximize2,
   MessageSquarePlus,
   Mic,
   MicOff,
@@ -93,6 +94,17 @@ export const LiveExamPage: React.FC = () => {
   const [camError, setCamError] = useState<string | null>(null);
   const [visionTelemetry, setVisionTelemetry] = useState<LiveVisionTelemetry | null>(null);
   const [activeAlertBanner, setActiveAlertBanner] = useState<string | null>(null);
+  const [studentPopup, setStudentPopup] = useState<{
+    kind: ProctoringEventType;
+    title: string;
+    message: string;
+    requiresLockAction?: boolean;
+  } | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  );
+  const [focusLockActive, setFocusLockActive] = useState(false);
+  const activeAlertsRef = useRef<{ face?: string; object?: string; focus?: string }>({});
   const [identityVerified, setIdentityVerified] = useState(false);
   const [identityStatus, setIdentityStatus] = useState<{
     checked: boolean;
@@ -176,6 +188,9 @@ export const LiveExamPage: React.FC = () => {
     setIdentityStatus(null);
     setVisionTelemetry(null);
     setActiveAlertBanner(null);
+    setStudentPopup(null);
+    setFocusLockActive(false);
+    activeAlertsRef.current = {};
     absenceStartRef.current = null;
     multiFaceStreakRef.current = 0;
   }, [sessionId]);
@@ -403,7 +418,34 @@ export const LiveExamPage: React.FC = () => {
     },
   });
 
-  // Continuous local webcam proctoring (1.5s cycle, temporal confirmation, cooldown, ref-stable)
+  // Continuous local webcam proctoring (1.2s cycle, independent alert channels, student-clean popups)
+  const syncAlertBanner = useCallback(() => {
+    const msgs = [
+      activeAlertsRef.current.focus,
+      activeAlertsRef.current.object,
+      activeAlertsRef.current.face,
+    ].filter((m): m is string => Boolean(m));
+    setActiveAlertBanner(msgs.length > 0 ? msgs[0] : null);
+  }, []);
+
+  const enterFullscreen = useCallback(async () => {
+    try {
+      const el = document.documentElement;
+      if (el && typeof el.requestFullscreen === 'function' && !document.fullscreenElement) {
+        await el.requestFullscreen();
+      }
+      setIsFullscreen(true);
+      setFocusLockActive(false);
+      activeAlertsRef.current.focus = undefined;
+      syncAlertBanner();
+      return true;
+    } catch {
+      const ok = typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false;
+      setIsFullscreen(ok);
+      return ok;
+    }
+  }, [syncAlertBanner]);
+
   const runContinuousTickRef = useRef<(() => Promise<void>) | undefined>(undefined);
   runContinuousTickRef.current = async () => {
     if (monitorBusyRef.current) return;
@@ -425,7 +467,11 @@ export const LiveExamPage: React.FC = () => {
       updateTelemetryFromResponse(res, width, height, e2eMs);
 
       const now = Date.now();
-      const va = (res.visionAnalysis ?? {}) as VisionAnalysisPayload;
+      const va = (res.visionAnalysis ?? {}) as VisionAnalysisPayload & { fallback?: boolean };
+      if (va.fallback === true || va.status === 'COMPLETED_OFFLINE_FALLBACK' || typeof va.facePresent !== 'boolean') {
+        return;
+      }
+
       const faceCount = va.facesDetected ?? va.faceCount ?? 0;
       const detectedObjs = va.detectedObjects ?? [];
       const unauthorizedObjs = detectedObjs.filter((o) => o && o.toLowerCase() !== 'person');
@@ -474,20 +520,29 @@ export const LiveExamPage: React.FC = () => {
       const persistConfirmedIncident = async (
         incidentType: ProctoringEventType,
         severity: 'WARNING' | 'CRITICAL',
-        desc: string,
-        cooldownMs = 10000
+        managementDesc: string,
+        studentTitle: string,
+        studentMsg: string,
+        cooldownMs = 8000
       ) => {
+        const channel = incidentType === 'UNAUTHORIZED_OBJECT' ? 'object' : 'face';
+        activeAlertsRef.current[channel] = studentTitle;
+        syncAlertBanner();
+
         const lastAt = lastIncidentAtRef.current[incidentType] ?? 0;
         if (now - lastAt < cooldownMs) return;
         lastIncidentAtRef.current[incidentType] = now;
-        setActiveAlertBanner(desc);
+
+        setStudentPopup({ kind: incidentType, title: studentTitle, message: studentMsg });
+        pushToast({ title: studentTitle, description: studentMsg, variant: 'error' });
+
         const created = await analyzeProctoringImage({
           sessionId,
           eventType: incidentType,
           image: blob,
           filename: `incident-${incidentType.toLowerCase()}-${now}.jpg`,
           severity,
-          description: desc,
+          description: managementDesc,
           persistNormal: false,
           recordIncident: true,
         });
@@ -497,12 +552,31 @@ export const LiveExamPage: React.FC = () => {
         }
       };
 
-      if (checkType === 'UNAUTHORIZED_OBJECT' && unauthorizedObjs.length > 0) {
-        await persistConfirmedIncident(
-          'UNAUTHORIZED_OBJECT',
-          'CRITICAL',
-          `Unauthorized object detected (${unauthorizedObjs.join(', ')}) [${Math.round(e2eMs)}ms]`
-        );
+      if (checkType === 'UNAUTHORIZED_OBJECT') {
+        if (unauthorizedObjs.length > 0) {
+          await persistConfirmedIncident(
+            'UNAUTHORIZED_OBJECT',
+            'CRITICAL',
+            `Unauthorized object detected (${unauthorizedObjs.join(', ')}) [${Math.round(e2eMs)}ms]`,
+            'Unauthorized Object Detected',
+            'A prohibited object was detected in view. Remove it from the examination area immediately.'
+          );
+        } else {
+          activeAlertsRef.current.object = undefined;
+          syncAlertBanner();
+        }
+        if (faceCount > 1) {
+          multiFaceStreakRef.current += 1;
+          if (multiFaceStreakRef.current >= 2) {
+            await persistConfirmedIncident(
+              'MULTIPLE_FACE',
+              faceCount > 2 ? 'CRITICAL' : 'WARNING',
+              `Confirmed multiple persons visible (${faceCount} persons) [${Math.round(e2eMs)}ms]`,
+              'Multiple Faces Detected',
+              'More than one person was detected on camera. Ensure only the candidate is visible.'
+            );
+          }
+        }
       }
 
       if (checkType === 'FACE_ABSENT') {
@@ -512,37 +586,33 @@ export const LiveExamPage: React.FC = () => {
             absenceStartRef.current = now;
           } else {
             const absentMs = now - absenceStartRef.current;
-            if (absentMs >= 3000) {
+            if (absentMs >= 1800) {
               await persistConfirmedIncident(
                 'FACE_ABSENT',
                 'WARNING',
                 `Student absent from frame for ${(absentMs / 1000).toFixed(1)}s`,
-                12000
+                'Face Absent',
+                'Your face is not visible in the camera frame. Please remain centered in front of your webcam.'
               );
             }
           }
         } else {
-          if (absenceStartRef.current != null) {
-            const recoveryMs = now - absenceStartRef.current;
-            absenceStartRef.current = null;
-            if (recoveryMs >= 3000) {
-              setActiveAlertBanner(null);
-            }
-          }
+          absenceStartRef.current = null;
           if (faceCount > 1) {
             multiFaceStreakRef.current += 1;
             if (multiFaceStreakRef.current >= 2) {
               await persistConfirmedIncident(
                 'MULTIPLE_FACE',
                 faceCount > 2 ? 'CRITICAL' : 'WARNING',
-                `Confirmed multiple faces visible (${faceCount} faces) [${Math.round(e2eMs)}ms]`
+                `Confirmed multiple faces visible (${faceCount} faces) [${Math.round(e2eMs)}ms]`,
+                'Multiple Faces Detected',
+                'More than one face was detected on camera. Ensure only the candidate is visible.'
               );
             }
           } else {
             multiFaceStreakRef.current = 0;
-            if (unauthorizedObjs.length === 0) {
-              setActiveAlertBanner(null);
-            }
+            activeAlertsRef.current.face = undefined;
+            syncAlertBanner();
           }
         }
       }
@@ -556,25 +626,35 @@ export const LiveExamPage: React.FC = () => {
   useEffect(() => {
     const proctoringOn = sessionQuery.data?.proctoringRequired !== false;
     if (!proctoringOn || !identityVerified || camPerm !== 'granted' || sessionQuery.data?.status !== 'ACTIVE') return;
+    void runContinuousTickRef.current?.();
     const id = window.setInterval(() => {
       void runContinuousTickRef.current?.();
-    }, 1500);
+    }, 1200);
     return () => window.clearInterval(id);
   }, [sessionQuery.data?.proctoringRequired, identityVerified, camPerm, sessionQuery.data?.status]);
 
-  // Monitor tab switching / window focus loss during an ACTIVE proctored session
+  // Monitor fullscreen exit, tab switching, window blur, and copy/context-menu during ACTIVE proctored exam
   useEffect(() => {
     const proctoringOn = sessionQuery.data?.proctoringRequired !== false;
-    if (!sessionId || !proctoringOn || !identityVerified || sessionQuery.data?.status !== 'ACTIVE') return;
+    const verifiedAndActive = Boolean(sessionId && proctoringOn && identityVerified && sessionQuery.data?.status === 'ACTIVE');
+    if (!verifiedAndActive) return;
 
-    const handleFocusViolation = async (reason: string) => {
+    const triggerFocusViolation = async (studentMsg: string, mgmtDesc: string) => {
+      setFocusLockActive(true);
+      activeAlertsRef.current.focus = 'Tab / Focus Violation';
+      syncAlertBanner();
+      setStudentPopup({
+        kind: 'TAB_SWITCH',
+        title: 'Examination Window Left',
+        message: studentMsg,
+        requiresLockAction: true,
+      });
+
       const now = Date.now();
       const lastAt = lastIncidentAtRef.current['TAB_SWITCH'] ?? 0;
-      if (now - lastAt < 8000) return;
+      if (now - lastAt < 5000) return;
       lastIncidentAtRef.current['TAB_SWITCH'] = now;
 
-      const msg = `${reason} detected — stay on the active examination window.`;
-      setActiveAlertBanner(msg);
       try {
         if (camPerm === 'granted') {
           const { blob } = await captureFrameWithDims();
@@ -584,7 +664,7 @@ export const LiveExamPage: React.FC = () => {
             image: blob,
             filename: `tab-switch-${now}.jpg`,
             severity: 'WARNING',
-            description: msg,
+            description: mgmtDesc,
             persistNormal: true,
             recordIncident: true,
           });
@@ -593,37 +673,67 @@ export const LiveExamPage: React.FC = () => {
             sessionId,
             eventType: 'TAB_SWITCH',
             severity: 'WARNING',
-            description: msg,
+            description: mgmtDesc,
           });
         }
       } catch {
-        // Non-fatal fallback if snapshot upload interrupted while switching away
         await recordProctoringEvent({
           sessionId,
           eventType: 'TAB_SWITCH',
           severity: 'WARNING',
-          description: msg,
+          description: mgmtDesc,
         }).catch(() => undefined);
       }
     };
 
     const onVisibilityChange = () => {
       if (document.hidden) {
-        void handleFocusViolation('Browser tab switch');
+        void triggerFocusViolation(
+          'Browser tab switching is not allowed during the Viva. Return to Fullscreen Exam Mode to continue.',
+          'Browser tab switch detected during active Viva'
+        );
       }
     };
 
     const onWindowBlur = () => {
-      void handleFocusViolation('Window focus loss');
+      void triggerFocusViolation(
+        'Focus left the examination window. Return to Fullscreen Exam Mode to continue.',
+        'Window focus loss detected during active Viva'
+      );
+    };
+
+    const onFullscreenChange = () => {
+      const fsActive = Boolean(document.fullscreenElement);
+      setIsFullscreen(fsActive);
+      if (!fsActive) {
+        void triggerFocusViolation(
+          'Fullscreen mode was exited. Re-enter Fullscreen Exam Mode to continue.',
+          'Fullscreen mode exited during active Viva'
+        );
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === 'F12' ||
+        ((e.ctrlKey || e.metaKey) && ['c', 'v', 'x', 'u'].includes(e.key.toLowerCase())) ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && ['i', 'j', 'c'].includes(e.key.toLowerCase()))
+      ) {
+        e.preventDefault();
+      }
     };
 
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('blur', onWindowBlur);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    window.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('blur', onWindowBlur);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      window.removeEventListener('keydown', onKeyDown);
     };
-  }, [sessionId, sessionQuery.data?.proctoringRequired, sessionQuery.data?.status, identityVerified, camPerm, captureFrameWithDims]);
+  }, [sessionId, sessionQuery.data?.proctoringRequired, sessionQuery.data?.status, identityVerified, camPerm, captureFrameWithDims, syncAlertBanner]);
 
   // Broadcast live camera/mic status and question progress to Management Monitoring Console
   useEffect(() => {
@@ -850,11 +960,11 @@ export const LiveExamPage: React.FC = () => {
       const currentQ = sessionQuery.data?.questions?.[questionIdx];
       return generateFollowUp(sessionId, { questionId: currentQ?.questionId });
     },
-    onSuccess: (res) => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['session', sessionId] });
       pushToast({
-        title: 'Follow-up prompt added',
-        description: `${res.source} via ${res.routingPath}`,
+        title: 'Follow-up question added',
+        description: 'A contextual follow-up prompt has been added to your session.',
         variant: 'info',
       });
     },
@@ -865,7 +975,7 @@ export const LiveExamPage: React.FC = () => {
     mutationFn: () => startSession(sessionId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['session', sessionId] });
-      pushToast({ title: 'Viva started', description: 'Continuous local proctoring & STT evaluation active.', variant: 'success' });
+      pushToast({ title: 'Viva started', description: 'Fullscreen proctoring & audio recording active.', variant: 'success' });
     },
     onError: (err) => pushToast({ title: 'Could not start session', description: extractErrorMessage(err).message, variant: 'error' }),
   });
@@ -873,10 +983,13 @@ export const LiveExamPage: React.FC = () => {
   const completeMut = useMutation({
     mutationFn: () => completeSession(sessionId),
     onSuccess: () => {
+      if (typeof document !== 'undefined' && document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+        void document.exitFullscreen().catch(() => undefined);
+      }
       streamRef.current?.getTracks().forEach((t) => t.stop());
       micStreamRef.current?.getTracks().forEach((t) => t.stop());
       queryClient.invalidateQueries({ queryKey: ['session', sessionId] });
-      pushToast({ title: 'Examination completed', description: 'Generating final report view', variant: 'success' });
+      pushToast({ title: 'Examination completed', description: 'Loading your final Viva results', variant: 'success' });
       navigate(`/student/results?sessionId=${encodeURIComponent(sessionId)}`);
     },
     onError: (err) => pushToast({ title: 'Could not complete session', description: extractErrorMessage(err).message, variant: 'error' }),
@@ -908,9 +1021,12 @@ export const LiveExamPage: React.FC = () => {
   const timeLimitMs = session.timeLimitMinutes ? session.timeLimitMinutes * 60 * 1000 : null;
   const remainingMs = timeLimitMs != null ? Math.max(0, timeLimitMs - elapsedMs) : null;
   const checksComplete = camPerm === 'granted' && micPerm === 'granted' && (!proctoringRequired || identityVerified);
+  const fullscreenSupported = typeof document !== 'undefined' && typeof document.documentElement?.requestFullscreen === 'function';
+  const fullscreenGateNeeded =
+    isActive && proctoringRequired && checksComplete && fullscreenSupported && (!isFullscreen || focusLockActive);
   const canStartViva = checksComplete;
   const needsVerificationGate = session.status !== 'COMPLETED' && (session.status === 'CREATED' || !checksComplete);
-  const canAnswerQuestions = isActive && checksComplete;
+  const canAnswerQuestions = isActive && checksComplete && !fullscreenGateNeeded;
 
   const activeQuestionResult =
     (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
@@ -922,7 +1038,14 @@ export const LiveExamPage: React.FC = () => {
   const canEditCurrentAnswer = canAnswerQuestions && !isQuestionLocked;
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      onContextMenu={(e) => {
+        if (isActive && proctoringRequired) e.preventDefault();
+      }}
+      className="space-y-4"
+    >
       {/* Exam Header */}
       <div className="rounded-xl border border-border bg-surface px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -948,7 +1071,10 @@ export const LiveExamPage: React.FC = () => {
             <button
               type="button"
               disabled={!canStartViva || startSessionMut.isPending}
-              onClick={() => startSessionMut.mutate()}
+              onClick={() => {
+                void enterFullscreen();
+                startSessionMut.mutate();
+              }}
               title={!canStartViva ? 'Complete camera, microphone, and local identity verification below before starting' : undefined}
               className="rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 px-3.5 py-1.5 text-xs font-medium text-white"
             >
@@ -978,6 +1104,26 @@ export const LiveExamPage: React.FC = () => {
           </span>
           <span className="font-mono text-[10px] text-rose-300">LOCAL PROCTORING ALERT</span>
         </div>
+      )}
+
+      {/* Fullscreen & Tab-Switch Lock Prompt when active proctored exam is not in fullscreen */}
+      {fullscreenGateNeeded && !studentPopup && (
+        <Panel className="p-4 border-rose-500/40 bg-rose-500/10 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-rose-100">
+            <Maximize2 className="w-4 h-4 text-rose-300 shrink-0" />
+            <span>
+              <strong>Fullscreen Exam Mode Required:</strong> Questions and answer submission are paused until you enter fullscreen mode.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void enterFullscreen()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 px-3.5 py-1.5 text-xs font-semibold text-white"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+            Enter Fullscreen & Resume
+          </button>
+        </Panel>
       )}
 
       {/* Pre-Exam Onboarding: Instructions, Device Checks, and Local Identity Verification */}
@@ -1036,7 +1182,12 @@ export const LiveExamPage: React.FC = () => {
               <button
                 type="button"
                 disabled={camPerm !== 'granted' || identityMut.isPending}
-                onClick={() => identityMut.mutate()}
+                onClick={() => {
+                  if (isActive && proctoringRequired) {
+                    void enterFullscreen();
+                  }
+                  identityMut.mutate();
+                }}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-45 px-2.5 py-1.5 text-xs font-medium text-white"
               >
                 <UserCheck className="w-3.5 h-3.5" />
@@ -1403,6 +1554,45 @@ export const LiveExamPage: React.FC = () => {
           </Panel>
         </div>
       </div>
+
+      {/* Student-Safe Proctoring Alert Popup */}
+      {studentPopup && isActive && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="max-w-md w-full rounded-2xl border border-rose-500/45 bg-surface p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center shrink-0">
+                <ShieldAlert className="w-5 h-5 text-rose-400" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-[11px] font-mono uppercase tracking-wider text-rose-300">Proctoring Notice</p>
+                <h3 className="text-base font-semibold text-ink">{studentPopup.title}</h3>
+                <p className="text-xs text-muted leading-relaxed">{studentPopup.message}</p>
+              </div>
+            </div>
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (studentPopup.requiresLockAction) {
+                    void enterFullscreen();
+                  }
+                  setStudentPopup(null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 px-4 py-2 text-xs font-semibold text-white"
+              >
+                {studentPopup.requiresLockAction ? (
+                  <>
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    Return to Fullscreen & Resume
+                  </>
+                ) : (
+                  'Acknowledge & Continue'
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </motion.div>
   );
 };

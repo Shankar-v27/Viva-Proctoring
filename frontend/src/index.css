@@ -48,12 +48,40 @@ body {
   background: rgba(148, 163, 184, 0.38);
 }
 
+.print-only {
+  display: none;
+}
+
 @media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+  :root,
+  html,
+  html.light {
+    --bg-canvas: #ffffff !important;
+    --bg-surface: #ffffff !important;
+    --bg-elevated: #f8fafc !important;
+    --bg-subtle: #f1f5f9 !important;
+    --border-subtle: #cbd5e1 !important;
+    --text-primary: #0f172a !important;
+    --text-secondary: #475569 !important;
+  }
   .no-print {
     display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
   body {
     background: #ffffff !important;
     color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 }

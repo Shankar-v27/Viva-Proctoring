@@ -67,7 +67,7 @@ class Settings(BaseSettings):
         validation_alias="VISION_OBJECT_ONNX_PATH",
     )
     vision_object_confidence_threshold: float = Field(
-        default=0.45, validation_alias="VISION_OBJECT_CONFIDENCE_THRESHOLD"
+        default=0.35, validation_alias="VISION_OBJECT_CONFIDENCE_THRESHOLD"
     )
     vision_object_nms_threshold: float = Field(
         default=0.45, validation_alias="VISION_OBJECT_NMS_THRESHOLD"
