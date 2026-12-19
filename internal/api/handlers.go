@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/Vibinchandar2299/Viva-Proctoring/internal/cache"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/config"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/resources"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/router"
@@ -283,6 +284,46 @@ func (h *Handler) HandleClearCache(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{
 		"status":  "CACHE_CLEARED",
 		"message": "LRU cache successfully flushed",
+	})
+}
+
+type storeCacheRequest struct {
+	WorkloadType string      `json:"workloadType"`
+	Complexity   string      `json:"complexity"`
+	Priority     string      `json:"priority"`
+	Payload      interface{} `json:"payload"`
+	Result       interface{} `json:"result"`
+	ExecutionMs  float64     `json:"executionMs"`
+}
+
+// HandleStoreCache stores an executed result from Spring Boot in the LRU cache (POST /cache/store)
+func (h *Handler) HandleStoreCache(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req storeCacheRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "Invalid cache store payload: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.WorkloadType == "" || req.Result == nil {
+		http.Error(w, "workloadType and result are required", http.StatusBadRequest)
+		return
+	}
+
+	key := cache.GenerateKeyWithContext(
+		h.cfg.ConfigVersion,
+		req.WorkloadType,
+		req.Complexity,
+		req.Priority,
+		req.Payload,
+	)
+	h.engine.GetCache().Set(key, req.WorkloadType, req.Result, req.ExecutionMs)
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"status":       "CACHED",
+		"cacheEntries": h.engine.GetCache().Len(),
 	})
 }
 

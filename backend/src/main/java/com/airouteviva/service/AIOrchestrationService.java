@@ -26,13 +26,23 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.EnumSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class AIOrchestrationService {
 
     private static final Logger log = LoggerFactory.getLogger(AIOrchestrationService.class);
+
+    private static final Set<WorkloadType> CACHEABLE_WORKLOADS = EnumSet.of(
+            WorkloadType.ANSWER_EVALUATION,
+            WorkloadType.COMMUNICATION_ANALYSIS,
+            WorkloadType.FOLLOW_UP_GENERATION,
+            WorkloadType.QUESTION_GENERATION,
+            WorkloadType.SPEECH_TO_TEXT
+    );
 
     private final GoRouterClient goRouterClient;
     private final ExecutionDispatcher executionDispatcher;
@@ -203,6 +213,19 @@ public class AIOrchestrationService {
         try {
             executionOutput = executionDispatcher.dispatch(selectedPath, workloadType, dispatchPayload);
             aiInferenceLatencyMs = Math.round(((System.nanoTime() - inferStartNs) / 1_000_000.0) * 100.0) / 100.0;
+            if (selectedPath != ExecutionPath.CACHE
+                    && selectedPath != ExecutionPath.OFFLINE_FALLBACK
+                    && CACHEABLE_WORKLOADS.contains(workloadType)
+                    && executionOutput != null) {
+                goRouterClient.storeCache(
+                        workloadType.name(),
+                        complexity != null ? complexity.name() : null,
+                        priority != null ? priority.name() : null,
+                        payload,
+                        executionOutput,
+                        aiInferenceLatencyMs
+                );
+            }
             updateStatus(aiRequest, AIRequestStatus.COMPLETED);
             eventPublisher.publishAIRequestCompleted(sessionId, requestId, executionOutput);
         } catch (Exception ex) {

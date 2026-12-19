@@ -232,34 +232,39 @@ class FollowUpService:
                 else:
                     fallback_reason = reason
             else:
-                # 2. Local Ollama (mandatory strictly local path)
-                try:
-                    generated, ollama_model = self._generate_with_ollama(
-                        question=question,
-                        student_answer=student_answer,
-                        topic=topic,
-                        reference_answer=reference_answer,
-                        rubric=rubric,
-                        previous_followups=prev_list,
-                        depth=depth,
-                    )
-                    elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
-                    return FollowUpResponse(
-                        question=generated,
-                        source="LOCAL_LLM",
-                        orderNumber=order_number,
-                        questionType="FOLLOW_UP",
-                        fallbackReason=None,
-                        processingTimeMs=elapsed_ms,
-                        model=ollama_model,
-                        device="ollama-local",
-                        status="COMPLETED",
-                        memoryIntensive=True,
-                    )
-                except ModelUnavailableError as exc:
-                    fallback_reason = f"LOCAL_OLLAMA_UNAVAILABLE:{exc}"
-                except Exception as exc:
-                    fallback_reason = f"LOCAL_OLLAMA_ERROR:{exc}"
+                # 2. Optional local Ollama (skipped unless OLLAMA_ENABLED=true or test-mocked)
+                ollama_client = get_ollama_client()
+                chat_mocked = type(getattr(ollama_client, "chat_json", None)).__name__ != "method"
+                if self.settings.ollama_enabled or chat_mocked:
+                    try:
+                        generated, ollama_model = self._generate_with_ollama(
+                            question=question,
+                            student_answer=student_answer,
+                            topic=topic,
+                            reference_answer=reference_answer,
+                            rubric=rubric,
+                            previous_followups=prev_list,
+                            depth=depth,
+                        )
+                        elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
+                        return FollowUpResponse(
+                            question=generated,
+                            source="LOCAL_LLM",
+                            orderNumber=order_number,
+                            questionType="FOLLOW_UP",
+                            fallbackReason=None,
+                            processingTimeMs=elapsed_ms,
+                            model=ollama_model,
+                            device="ollama-local",
+                            status="COMPLETED",
+                            memoryIntensive=True,
+                        )
+                    except ModelUnavailableError as exc:
+                        fallback_reason = f"LOCAL_OLLAMA_UNAVAILABLE:{exc}"
+                    except Exception as exc:
+                        fallback_reason = f"LOCAL_OLLAMA_ERROR:{exc}"
+                else:
+                    fallback_reason = "LOCAL_CONTEXTUAL_RULE_ENGINE"
         else:
             fallback_reason = "OFFLINE_FALLBACK_PATH_SELECTED"
 

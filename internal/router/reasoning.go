@@ -76,9 +76,9 @@ func ResolveProviderOrModel(selectedPath config.ExecutionPathType, workloadType 
 	case config.WorkloadCommunicationAnalysis:
 		return "lexical-fluency-metrics-v1"
 	case config.WorkloadQuestionGeneration, config.WorkloadFollowUpGeneration:
-		return "ollama-local"
+		return "local-ai-libraries"
 	case config.WorkloadAnswerEvaluation:
-		return "sentence-transformers-and-ollama-local"
+		return "sentence-transformers-all-minilm"
 	default:
 		return "local-python-ai"
 	}
@@ -116,12 +116,12 @@ func GenerateReasoning(
 	case config.PathLocalModel:
 		if reason, rejected := infeasiblePaths[config.PathCloudAPI]; rejected {
 			parts = append(parts, fmt.Sprintf(
-				"Selected LOCAL_MODEL (Ollama) because %s (RAM: %.1f%% used, %d MB free)",
+				"Selected LOCAL_MODEL (Local AI Libraries) because %s (RAM: %.1f%% used, %d MB free)",
 				reason, resState.RAMUsage, resState.RAMAvailableMb,
 			))
 		} else {
 			parts = append(parts, fmt.Sprintf(
-				"Selected LOCAL_MODEL (Ollama) for %s workload under local privacy policy (CPU: %.1f%%, RAM free: %d MB)",
+				"Selected LOCAL_MODEL (Local AI Libraries) for %s workload under local privacy policy (CPU: %.1f%%, RAM free: %d MB)",
 				workloadType, resState.CPUUsage, resState.RAMAvailableMb,
 			))
 		}

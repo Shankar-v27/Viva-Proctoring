@@ -89,7 +89,7 @@ func NewPathRegistry(cfg *config.Config) *Registry {
 		},
 		config.PathHigherCapabilityLocal: {
 			Name:               config.PathHigherCapabilityLocal,
-			DisplayName:        "Higher-Capability Local Inference (Full Local CV / Speech / Ollama)",
+			DisplayName:        "Higher-Capability Local Inference (Full Local CV / Speech / NLP)",
 			Description:        "Higher-fidelity local inference requiring sufficient free RAM/CPU",
 			Available:          true,
 			MinRAMMb:           cfg.Thresholds.HigherCapMinRAMMb, // 2048MB
@@ -104,8 +104,8 @@ func NewPathRegistry(cfg *config.Config) *Registry {
 		},
 		config.PathLocalModel: {
 			Name:               config.PathLocalModel,
-			DisplayName:        "Local Ollama LLM (Offline Question & Follow-up Inference)",
-			Description:        "Dedicated local quantized Ollama LLM inference without external data transmission",
+			DisplayName:        "Local AI Libraries (In-Process CV, Speech & Local Fallback)",
+			Description:        "Dedicated local AI library execution without external data transmission",
 			Available:          true,
 			MinRAMMb:           cfg.Thresholds.LightweightMinRAMMb,
 			MaxCPUAllowedPct:   92.0,

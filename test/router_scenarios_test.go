@@ -578,4 +578,50 @@ func TestV1CompatibilityEndpointsAndNetworkSync(t *testing.T) {
 	if recHealth.Code != http.StatusOK {
 		t.Fatalf("Expected 200 from /api/v1/health, got %d", recHealth.Code)
 	}
+
+	// Verify Spring Boot cross-session cache store -> subsequent route produces CACHE_HIT with stored output
+	sharedPayload := map[string]interface{}{
+		"questionText":  "Explain virtual memory paging.",
+		"studentAnswer": "Virtual memory maps pages to physical frames using page tables.",
+	}
+	storeBody, _ := json.Marshal(map[string]interface{}{
+		"workloadType": "ANSWER_EVALUATION",
+		"complexity":   "HIGH",
+		"priority":     "HIGH",
+		"payload":      sharedPayload,
+		"result": map[string]interface{}{
+			"semanticScore": 89.5,
+			"evaluation":    "CORRECT",
+		},
+		"executionMs": 115.0,
+	})
+	recStore := httptest.NewRecorder()
+	routerHandler.ServeHTTP(recStore, httptest.NewRequest(http.MethodPost, "/cache/store", bytes.NewReader(storeBody)))
+	if recStore.Code != http.StatusOK {
+		t.Fatalf("Expected 200 from /cache/store, got %d", recStore.Code)
+	}
+
+	repeatBody, _ := json.Marshal(map[string]interface{}{
+		"requestId":    "REQ-SESSION2-CACHE",
+		"workloadType": "ANSWER_EVALUATION",
+		"complexity":   "HIGH",
+		"priority":     "HIGH",
+		"payload":      sharedPayload,
+		"execute":      false,
+	})
+	recCacheRoute := httptest.NewRecorder()
+	routerHandler.ServeHTTP(recCacheRoute, httptest.NewRequest(http.MethodPost, "/api/v1/route", bytes.NewReader(repeatBody)))
+	if recCacheRoute.Code != http.StatusOK {
+		t.Fatalf("Expected 200 on cached route, got %d", recCacheRoute.Code)
+	}
+	var cachedResp router.RouteResponse
+	if err := json.Unmarshal(recCacheRoute.Body.Bytes(), &cachedResp); err != nil {
+		t.Fatalf("Failed to decode cached route response: %v", err)
+	}
+	if cachedResp.SelectedPath != config.PathCache || !cachedResp.CacheHit {
+		t.Fatalf("Expected CACHE hit after /cache/store, got %s (cacheHit=%v)", cachedResp.SelectedPath, cachedResp.CacheHit)
+	}
+	if cachedResp.ExecutionResult == nil || cachedResp.ExecutionResult.Output == nil {
+		t.Fatalf("Expected cached ExecutionResult.Output to be returned on CACHE hit")
+	}
 }

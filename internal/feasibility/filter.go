@@ -125,7 +125,7 @@ func (f *Filter) Evaluate(
 			continue
 		}
 
-		// LOCAL_MODEL checks (dedicated Ollama path)
+		// LOCAL_MODEL checks (dedicated local AI library path)
 		if pathType == config.PathLocalModel {
 			// For non-question-gen workloads, prefer dedicated CV/Speech/HigherCap adapters unless QUESTION_GENERATION
 			if workloadType != config.WorkloadQuestionGeneration && workloadType != config.WorkloadFollowUpGeneration {
@@ -133,7 +133,7 @@ func (f *Filter) Evaluate(
 				continue
 			}
 			if resState.RAMAvailableMb < profile.MinRAMMb {
-				infeasible[pathType] = fmt.Sprintf("Available RAM (%d MB) is below minimum for local Ollama (%d MB)",
+				infeasible[pathType] = fmt.Sprintf("Available RAM (%d MB) is below minimum for local AI execution (%d MB)",
 					resState.RAMAvailableMb, profile.MinRAMMb)
 				continue
 			}

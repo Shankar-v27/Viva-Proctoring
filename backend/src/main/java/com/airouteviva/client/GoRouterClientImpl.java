@@ -146,6 +146,27 @@ public class GoRouterClientImpl implements GoRouterClient {
     }
 
     @Override
+    public void storeCache(String workloadType, String complexity, String priority, Object payload, Object result, double executionMs) {
+        try {
+            Map<String, Object> body = new java.util.LinkedHashMap<>();
+            body.put("workloadType", workloadType);
+            body.put("complexity", complexity);
+            body.put("priority", priority);
+            body.put("payload", payload);
+            body.put("result", result);
+            body.put("executionMs", executionMs);
+            restClient.post()
+                    .uri("/cache/store")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(body)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientException ex) {
+            log.debug("Non-fatal failure storing result in Go LRU cache: {}", ex.getMessage());
+        }
+    }
+
+    @Override
     public void clearCache() {
         try {
             restClient.post()

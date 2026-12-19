@@ -146,9 +146,9 @@ export const DashboardPage: React.FC = () => {
           : path === 'LIGHTWEIGHT_LOCAL'
           ? 'Light Local'
           : path === 'LOCAL_MODEL'
-          ? 'Ollama'
+          ? 'Local AI'
           : path === 'CLOUD_API'
-          ? 'Cloud API'
+          ? 'Groq API'
           : path === 'SIMULATED_CLOUD'
           ? 'Sim Cloud'
           : path === 'OFFLINE_FALLBACK'
@@ -325,34 +325,23 @@ export const DashboardPage: React.FC = () => {
                 icon: GitBranch,
               },
               {
-                name: 'Python AI Execution Layer',
+                name: 'Python AI Libraries',
                 sub: health.pythonInfo
-                  ? `${health.pythonInfo.device?.toUpperCase() || 'CPU'} · ${(health.pythonInfo.services || []).length} services`
+                  ? `${health.pythonInfo.device?.toUpperCase() || 'CPU'} · YuNet · SFace · YOLOX · Whisper · MiniLM`
                   : 'FastAPI Vision/Speech/Eval (:8001)',
                 ok: health.pythonAiUp,
                 statusText: health.pythonAiUp ? 'INFERENCE READY' : 'UNAVAILABLE',
                 icon: Cpu,
               },
               {
-                name: 'Local Ollama LLM Server',
-                sub: aiStatusQuery.data
-                  ? aiStatusQuery.data.ollama.available
-                    ? `Active · ${(aiStatusQuery.data.ollama.installedModels ?? []).slice(0, 2).join(', ') || aiStatusQuery.data.ollama.selectedModel || 'local'}`
-                    : aiStatusQuery.data.ollama.error || 'Ollama offline'
-                  : 'Checking localhost:11434...',
-                ok: Boolean(aiStatusQuery.data?.ollama.available),
-                statusText: aiStatusQuery.data?.ollama.available ? 'OLLAMA READY' : 'UNAVAILABLE',
-                icon: Sparkles,
-              },
-              {
-                name: 'Cloud Question-Gen API (Management Only)',
+                name: 'Groq Cloud API (Question Gen Only)',
                 sub: aiStatusQuery.data
                   ? aiStatusQuery.data.cloud.configured
-                    ? `${aiStatusQuery.data.cloud.provider || 'Approved Free-Tier'} configured`
+                    ? `${aiStatusQuery.data.cloud.provider} · ${aiStatusQuery.data.cloud.model || 'active'}`
                     : aiStatusQuery.data.cloud.reason || 'Disabled or unconfigured'
-                  : 'Checking policy...',
+                  : 'Checking Groq policy...',
                 ok: Boolean(aiStatusQuery.data?.cloud.configured),
-                statusText: aiStatusQuery.data?.cloud.configured ? 'QGEN PERMITTED' : 'UNAVAILABLE',
+                statusText: aiStatusQuery.data?.cloud.configured ? 'GROQ READY' : 'UNAVAILABLE',
                 icon: Network,
               },
               {

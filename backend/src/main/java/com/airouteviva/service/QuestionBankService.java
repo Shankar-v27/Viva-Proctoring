@@ -278,7 +278,13 @@ public class QuestionBankService {
 
     public Map<String, Object> getAIStatus() {
         var cloud = cloudService.getAvailability();
-        Map<String, Object> ollama = pythonAIClient.getOllamaStatus(questionsUrl);
+        Map<String, Object> ollama = Map.of(
+                "available", false,
+                "reachable", false,
+                "installedModels", List.of(),
+                "mode", "DISABLED",
+                "error", "Ollama disabled; using Groq Cloud API for Question Generation and local Python AI libraries for Viva"
+        );
         Map<String, Object> goHealth = Map.of("status", "DOWN");
         try {
             goHealth = goRouterClient.getHealth();

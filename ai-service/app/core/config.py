@@ -168,7 +168,10 @@ class Settings(BaseSettings):
         default=0.2, validation_alias="LOCAL_LLM_TEMPERATURE"
     )
 
-    # Local Ollama settings (for question generation, follow-ups, and rubric evaluation)
+    # Local Ollama settings (disabled by default when using Groq Cloud + in-process local AI libraries)
+    ollama_enabled: bool = Field(
+        default=False, validation_alias="OLLAMA_ENABLED"
+    )
     ollama_base_url: str = Field(
         default="http://localhost:11434", validation_alias="OLLAMA_BASE_URL"
     )

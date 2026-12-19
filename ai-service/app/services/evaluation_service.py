@@ -235,8 +235,8 @@ class EvaluationService:
             f"{len(covered)}/{len(ref_concepts)} extracted reference concepts."
         )
 
-        # Rubric-primary local Ollama evaluation (never cloud)
-        if not use_lexical_fallback and path_upper != "EMBEDDING_ONLY":
+        # Optional local Ollama rubric grading (only when explicitly enabled; otherwise local embeddings + concept coverage run directly)
+        if self.settings.ollama_enabled and not use_lexical_fallback and path_upper != "EMBEDDING_ONLY":
             try:
                 ollama_out = self._evaluate_with_ollama(
                     question=question,

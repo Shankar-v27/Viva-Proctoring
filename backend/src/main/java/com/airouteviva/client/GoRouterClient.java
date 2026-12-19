@@ -42,6 +42,13 @@ public interface GoRouterClient {
     GoBenchmarkCompareResponse compareBenchmark(String fixedPath, GoRouteRequest request);
 
     /**
+     * Stores an executed Spring Boot AI result in the Go router LRU cache for cross-session reuse.
+     */
+    default void storeCache(String workloadType, String complexity, String priority, Object payload, Object result, double executionMs) {
+        // optional no-op for test doubles
+    }
+
+    /**
      * Flushes the Go router in-process LRU cache.
      */
     void clearCache();

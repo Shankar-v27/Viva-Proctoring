@@ -26,6 +26,7 @@ func SetupRouter(h *Handler) http.Handler {
 	mux.HandleFunc("/simulate/condition", h.HandleSimulate)
 	mux.HandleFunc("/benchmark/compare", h.HandleBenchmarkCompare)
 	mux.HandleFunc("/cache/clear", h.HandleClearCache)
+	mux.HandleFunc("/cache/store", h.HandleStoreCache)
 
 	// Wrap in logging and CORS middleware
 	return loggingMiddleware(corsMiddleware(mux))

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -81,7 +81,8 @@ export const QuestionBankPage: React.FC = () => {
   );
   const [genSourceType, setGenSourceType] = useState<'TOPIC' | 'PDF_DOCUMENT' | 'EXISTING_BANK'>('TOPIC');
   const [genDocId, setGenDocId] = useState('');
-  const [genMode, setGenMode] = useState<'CLOUD_API' | 'LOCAL_MODEL'>('LOCAL_MODEL');
+  const [genMode, setGenMode] = useState<'CLOUD_API' | 'LOCAL_MODEL'>('CLOUD_API');
+  const [genModeTouched, setGenModeTouched] = useState(false);
   const [cloudFailureReason, setCloudFailureReason] = useState<string | null>(null);
   const [lastGenResult, setLastGenResult] = useState<QuestionGenerationResponse | null>(null);
 
@@ -90,6 +91,12 @@ export const QuestionBankPage: React.FC = () => {
     queryFn: getQuestionBankAIStatus,
     refetchInterval: 20000,
   });
+
+  useEffect(() => {
+    const status = aiStatusQuery.data;
+    if (!status || genModeTouched) return;
+    setGenMode(status.cloud.configured ? 'CLOUD_API' : 'LOCAL_MODEL');
+  }, [aiStatusQuery.data, genModeTouched]);
 
   const pdfsQuery = useQuery({
     queryKey: ['question-bank', 'pdfs'],
@@ -289,7 +296,7 @@ export const QuestionBankPage: React.FC = () => {
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-ink">Question Bank & AI Generator</h1>
           <p className="text-xs text-muted mt-1">
-            Create manual questions, extract text/OCR from local PDFs, and generate draft questions via CLOUD_API or local Ollama.
+            Create manual questions, extract text/OCR from local PDFs, and generate draft questions via Groq Cloud API or local AI libraries.
           </p>
         </div>
 
@@ -344,17 +351,13 @@ export const QuestionBankPage: React.FC = () => {
           <div className="flex items-center gap-2.5 min-w-0">
             <Cpu className="w-4 h-4 text-violet-300 shrink-0" />
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-ink">LOCAL_MODEL (Ollama)</p>
+              <p className="text-xs font-semibold text-ink">LOCAL_MODEL (Local AI Libraries)</p>
               <p className="text-[11px] text-muted truncate">
-                {aiStatus?.ollama.available
-                  ? `Model: ${aiStatus.ollama.selectedModel} (${aiStatus.ollama.installedModels.length} local)`
-                  : aiStatus?.ollama.error || 'Checking local Ollama...'}
+                PyMuPDF · RapidOCR · MiniLM · Deterministic Offline QGen Ready
               </p>
             </div>
           </div>
-          <Badge variant={aiStatus?.ollama.available ? 'emerald' : 'rose'}>
-            {aiStatus?.ollama.available ? 'Ready' : 'Offline'}
-          </Badge>
+          <Badge variant="emerald">Ready</Badge>
         </Panel>
       </div>
 
@@ -707,7 +710,7 @@ export const QuestionBankPage: React.FC = () => {
                               disabled={importPdfMut.isPending}
                               onClick={() => importPdfMut.mutate(doc)}
                               className="rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-2.5 py-1 text-[11px] font-medium text-white"
-                              title="Parse existing questions directly from PDF text without Ollama or external API"
+                              title="Parse existing questions directly from PDF text without external API"
                             >
                               {importPdfMut.isPending ? 'Importing...' : 'Import Questions (No AI)'}
                             </button>
@@ -866,7 +869,10 @@ export const QuestionBankPage: React.FC = () => {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setGenMode('LOCAL_MODEL')}
+                    onClick={() => {
+                      setGenModeTouched(true);
+                      setGenMode('LOCAL_MODEL');
+                    }}
                     className={`rounded-xl border px-3 py-2 text-xs font-medium text-left ${
                       genMode === 'LOCAL_MODEL'
                         ? 'border-violet-400/60 bg-violet-500/15 text-ink'
@@ -875,11 +881,16 @@ export const QuestionBankPage: React.FC = () => {
                   >
                     <Cpu className="w-3.5 h-3.5 inline mr-1 text-violet-300" />
                     LOCAL_MODEL
-                    <span className="block text-[10px] text-muted mt-0.5">Ollama (Offline Ready)</span>
+                    <span className="block text-[10px] text-muted mt-0.5">
+                      Local AI Libraries (Offline Ready)
+                    </span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setGenMode('CLOUD_API')}
+                    onClick={() => {
+                      setGenModeTouched(true);
+                      setGenMode('CLOUD_API');
+                    }}
                     className={`rounded-xl border px-3 py-2 text-xs font-medium text-left ${
                       genMode === 'CLOUD_API'
                         ? 'border-cyan-400/60 bg-cyan-500/15 text-ink'
@@ -930,7 +941,7 @@ export const QuestionBankPage: React.FC = () => {
                   className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white px-3 py-1.5 text-xs font-semibold"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  Retry with LOCAL_MODEL (Ollama)
+                  Retry with LOCAL_MODEL (Local Offline Extractor)
                 </button>
               </div>
             )}

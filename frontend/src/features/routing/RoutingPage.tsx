@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import {
@@ -25,6 +25,7 @@ import {
 } from '@/lib/api/endpoints';
 import { useKnownSessions } from '@/hooks/useKnownSessions';
 import { useToast } from '@/hooks/useToast';
+import { useVivaSocket } from '@/lib/websocket/VivaSocketProvider';
 import { extractErrorMessage } from '@/lib/api/client';
 import { Badge, EmptyState, Panel, SectionHeader } from '@/components/ui/Primitives';
 import { PathBadge } from '@/components/routing/PathBadge';
@@ -40,8 +41,8 @@ import type {
 } from '@/types/api';
 
 const ALL_PATHS: Array<{ id: ExecutionPath; title: string; desc: string }> = [
-  { id: 'CLOUD_API', title: 'Cloud API (QGen)', desc: 'Approved free-tier · Mgmt QGen ONLY' },
-  { id: 'LOCAL_MODEL', title: 'Local Ollama', desc: 'Private local LLM · QGen & Follow-ups' },
+  { id: 'CLOUD_API', title: 'Cloud API (Groq)', desc: 'Approved free-tier · Mgmt QGen ONLY' },
+  { id: 'LOCAL_MODEL', title: 'Local AI Libraries', desc: 'In-process CV / Whisper / NLP · Zero cloud' },
   { id: 'HIGHER_CAPABILITY_LOCAL', title: 'Higher Cap Local', desc: '>= 2048 MB RAM · Full local fidelity' },
   { id: 'LIGHTWEIGHT_LOCAL', title: 'Lightweight Local', desc: '>= 512 MB RAM · CPU quantized path' },
   { id: 'CACHE', title: 'Go LRU Cache', desc: '0 ms compute · Exact key+version match' },
@@ -52,6 +53,7 @@ export const RoutingPage: React.FC = () => {
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
   const { sessions } = useKnownSessions();
+  const { events: wsEvents } = useVivaSocket();
 
   const [workloadType, setWorkloadType] = useState<WorkloadType>('ANSWER_EVALUATION');
   const [complexity, setComplexity] = useState<Complexity>('HIGH');
@@ -91,6 +93,21 @@ export const RoutingPage: React.FC = () => {
     refetchInterval: 15000,
     retry: false,
   });
+
+  useEffect(() => {
+    const latest = wsEvents[0];
+    if (!latest) return;
+    if (
+      latest.eventType === 'ROUTING_DECISION' ||
+      latest.eventType === 'CACHE_HIT' ||
+      latest.eventType === 'FALLBACK_ACTIVATED' ||
+      latest.eventType === 'AI_REQUEST_COMPLETED' ||
+      latest.eventType === 'RESOURCE_UPDATE'
+    ) {
+      queryClient.invalidateQueries({ queryKey: ['routing', 'live'] });
+      queryClient.invalidateQueries({ queryKey: ['resources', 'current'] });
+    }
+  }, [wsEvents, queryClient]);
 
   const executeMut = useMutation({
     mutationFn: () => {
@@ -226,12 +243,12 @@ export const RoutingPage: React.FC = () => {
           <span className="text-[10px] text-muted">Cloud prohibited for student tasks</span>
         </Panel>
         <Panel className="p-3 space-y-1">
-          <span className="text-[11px] text-muted">Ollama & Cloud Status</span>
+          <span className="text-[11px] text-muted">Groq Cloud & Local AI</span>
           <p className="text-xs font-semibold text-ink truncate">
-            {aiStatusQuery.data?.ollama.available ? `Ollama: ${aiStatusQuery.data.ollama.selectedModel || 'ready'}` : 'Ollama offline'}
+            {aiStatusQuery.data?.cloud.configured ? `Groq: ${aiStatusQuery.data.cloud.model || 'ready'}` : 'Groq QGen unavailable'}
           </p>
           <span className="text-[10px] text-muted truncate block">
-            {aiStatusQuery.data?.cloud.configured ? `Cloud: ${aiStatusQuery.data.cloud.provider}` : 'Cloud QGen unavailable'}
+            Viva AI: YuNet · SFace · YOLOX · Whisper · MiniLM
           </span>
         </Panel>
       </div>
@@ -423,7 +440,7 @@ export const RoutingPage: React.FC = () => {
               >
                 <option value="ANSWER_EVALUATION">ANSWER_EVALUATION (Local Only)</option>
                 <option value="COMMUNICATION_ANALYSIS">COMMUNICATION_ANALYSIS (Local Only)</option>
-                <option value="FOLLOW_UP_GENERATION">FOLLOW_UP_GENERATION (Local Ollama Only)</option>
+                <option value="FOLLOW_UP_GENERATION">FOLLOW_UP_GENERATION (Local AI Only)</option>
                 <option value="QUESTION_GENERATION">QUESTION_GENERATION (Mgmt Cloud/Local)</option>
               </select>
               <select
