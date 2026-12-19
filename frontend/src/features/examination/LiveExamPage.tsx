@@ -151,14 +151,7 @@ export const LiveExamPage: React.FC = () => {
     }
     const url = URL.createObjectURL(recordedBlob);
     setRecordedAudioUrl(url);
-    const activeQuestionResult =
-    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
-    [...(answersQuery.data ?? [])]
-      .reverse()
-      .find((a) => a.questionId === currentQ?.questionId) ??
-    null;
-
-  return () => URL.revokeObjectURL(url);
+    return () => URL.revokeObjectURL(url);
   }, [recordedBlob]);
 
   const sessionQuery = useQuery({
@@ -210,28 +203,14 @@ export const LiveExamPage: React.FC = () => {
     if (!startIso || sessionQuery.data?.status !== 'ACTIVE') return;
     const base = new Date(startIso).getTime();
     const id = window.setInterval(() => setElapsedMs(Math.max(0, Date.now() - base)), 1000);
-    const activeQuestionResult =
-    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
-    [...(answersQuery.data ?? [])]
-      .reverse()
-      .find((a) => a.questionId === currentQ?.questionId) ??
-    null;
-
-  return () => window.clearInterval(id);
+    return () => window.clearInterval(id);
   }, [sessionQuery.data?.startedAt, sessionQuery.data?.status]);
 
   // Recording duration timer
   useEffect(() => {
     if (!recording) return;
     const id = window.setInterval(() => setRecSeconds((s) => s + 1), 1000);
-    const activeQuestionResult =
-    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
-    [...(answersQuery.data ?? [])]
-      .reverse()
-      .find((a) => a.questionId === currentQ?.questionId) ??
-    null;
-
-  return () => window.clearInterval(id);
+    return () => window.clearInterval(id);
   }, [recording]);
 
   // Prevent accidental unload while session is ACTIVE
@@ -242,26 +221,12 @@ export const LiveExamPage: React.FC = () => {
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', onBeforeUnload);
-    const activeQuestionResult =
-    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
-    [...(answersQuery.data ?? [])]
-      .reverse()
-      .find((a) => a.questionId === currentQ?.questionId) ??
-    null;
-
-  return () => window.removeEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [sessionQuery.data?.status]);
 
   // Cleanup hardware streams & audio meter on unmount
   useEffect(() => {
-    const activeQuestionResult =
-    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
-    [...(answersQuery.data ?? [])]
-      .reverse()
-      .find((a) => a.questionId === currentQ?.questionId) ??
-    null;
-
-  return () => {
+    return () => {
       if (micMeterTimerRef.current != null) window.clearInterval(micMeterTimerRef.current);
       void audioCtxRef.current?.close().catch(() => undefined);
       streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -626,14 +591,7 @@ export const LiveExamPage: React.FC = () => {
     const id = window.setInterval(() => {
       void runContinuousTickRef.current?.();
     }, 1500);
-    const activeQuestionResult =
-    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
-    [...(answersQuery.data ?? [])]
-      .reverse()
-      .find((a) => a.questionId === currentQ?.questionId) ??
-    null;
-
-  return () => window.clearInterval(id);
+    return () => window.clearInterval(id);
   }, [autoProctor, camPerm, sessionQuery.data?.status]);
 
   // Broadcast live camera/mic status and question progress to Management Monitoring Console
@@ -897,14 +855,7 @@ export const LiveExamPage: React.FC = () => {
   }
 
   if (sessionQuery.isError || !sessionQuery.data) {
-    const activeQuestionResult =
-    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
-    [...(answersQuery.data ?? [])]
-      .reverse()
-      .find((a) => a.questionId === currentQ?.questionId) ??
-    null;
-
-  return (
+    return (
       <UnavailableNotice
         title={`Unable to open exam session ${sessionId}`}
         message={extractErrorMessage(sessionQuery.error).message}
@@ -1358,14 +1309,7 @@ export const LiveExamPage: React.FC = () => {
                     const [x, y, w, h] = det.bbox;
                     const isAlert = det.label !== 'face' && det.label !== 'person';
                     const color = isAlert ? '#fb7185' : '#22d3ee';
-                    const activeQuestionResult =
-    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
-    [...(answersQuery.data ?? [])]
-      .reverse()
-      .find((a) => a.questionId === currentQ?.questionId) ??
-    null;
-
-  return (
+                    return (
                       <g key={`${det.label}-${idx}`}>
                         <rect
                           x={x}

@@ -3,6 +3,9 @@ package com.airouteviva.integration;
 import com.airouteviva.dto.request.CreateQuestionRequest;
 import com.airouteviva.dto.request.CreateSessionRequest;
 import com.airouteviva.dto.request.CreateStudentRequest;
+import com.airouteviva.entity.QuestionBankDocument;
+import com.airouteviva.entity.enums.DocumentStatus;
+import com.airouteviva.repository.QuestionBankDocumentRepository;
 import com.airouteviva.service.StudentService;
 import com.airouteviva.service.VivaSessionService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -44,6 +47,9 @@ class AuthAndRbacIntegrationTest {
 
     @Autowired
     private VivaSessionService sessionService;
+
+    @Autowired
+    private QuestionBankDocumentRepository questionBankDocumentRepository;
 
     private String loginAndExtractToken(String endpoint, String username, String password) throws Exception {
         MvcResult result = mockMvc.perform(post(endpoint)
@@ -246,5 +252,56 @@ class AuthAndRbacIntegrationTest {
         mockMvc.perform(get("/api/proctoring/evidence/" + clipId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + teacherToken))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void directPdfQuestionImportAndQuestionLimitSessionCreation() throws Exception {
+        String teacherToken = loginAndExtractToken("/api/auth/management/login", "teacher", "Teacher@123");
+
+        QuestionBankDocument doc = new QuestionBankDocument();
+        doc.setDocId("DOC-TEST100");
+        doc.setOriginalFilename("os-100-questions.pdf");
+        doc.setStoragePath("./data/evidence/question_bank_pdfs/DOC-TEST100.pdf");
+        doc.setFileSizeBytes(2048L);
+        doc.setSha256("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+        doc.setSubject("Operating Systems");
+        doc.setStatus(DocumentStatus.EXTRACTED);
+        doc.setExtractionMethod("PYMUPDF");
+        doc.setPageCount(2);
+        doc.setScannedPdf(false);
+        doc.setExtractedText("""
+                Page 1 of 2
+                1. What is a process control block (PCB) in an operating system?
+                Answer: A PCB stores process state, program counter, registers, and scheduling info.
+                2. Explain the difference between paging and segmentation.
+                3) What are the four necessary conditions for deadlock?
+                Q4: How does virtual memory use page tables and the TLB?
+                5. Explain thrashing and how working-set size prevents it.
+                """);
+        questionBankDocumentRepository.save(doc);
+
+        mockMvc.perform(post("/api/question-bank/pdfs/DOC-TEST100/import")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + teacherToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"subject\":\"Operating Systems\",\"autoApprove\":false}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.detectedCount").value(5))
+                .andExpect(jsonPath("$.importedCount").value(5))
+                .andExpect(jsonPath("$.autoApproved").value(false));
+
+        mockMvc.perform(post("/api/question-bank/questions/approve-bulk")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + teacherToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sourceDocumentId\":\"DOC-TEST100\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvedCount").value(5));
+
+        mockMvc.perform(post("/api/viva/sessions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + teacherToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"studentId\":\"STU-101\",\"topic\":\"OS Viva Pool\",\"sourceDocumentId\":\"DOC-TEST100\",\"maxQuestions\":3,\"randomizeFromBank\":false}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.questions.length()").value(3))
+                .andExpect(jsonPath("$.maxQuestions").value(3));
     }
 }

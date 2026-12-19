@@ -120,3 +120,58 @@ def test_speech_real_faster_whisper_when_cached(client):
     assert data["model"] == f"faster-whisper/{settings.speech_lightweight_model}"
     assert data["status"] == "COMPLETED"
     assert isinstance(data["transcript"], str)
+
+
+def test_speech_high_capability_falls_back_to_lightweight(client, monkeypatch):
+    from app.services.speech_service import SpeechService
+
+    class _FakeWhisper:
+        def transcribe(self, path, language=None, beam_size=1, vad_filter=True):
+            segs = [SimpleNamespace(start=0.0, end=0.8, text="Fallback transcript", avg_logprob=-0.1, no_speech_prob=0.01)]
+            return iter(segs), SimpleNamespace(language="en", duration=0.8)
+
+    calls = []
+
+    def _loader(self, key, size, mem):
+        calls.append(key)
+        if key == "speech_high":
+            raise ModelUnavailableError("base.en not cached")
+        return _FakeWhisper()
+
+    monkeypatch.setattr(SpeechService, "_load_whisper", _loader)
+    wav_bytes = (FIXTURES / "sample_tone.wav").read_bytes()
+    resp = client.post(
+        "/speech/transcribe",
+        json={
+            "audioBase64": base64.b64encode(wav_bytes).decode("ascii"),
+            "language": "en",
+            "executionPath": "HIGHER_CAPABILITY_LOCAL",
+        },
+    )
+    assert resp.status_code == 200
+    assert calls == ["speech_high", "speech_lightweight"]
+    assert resp.json()["transcript"] == "Fallback transcript"
+    assert resp.json()["model"] == f"faster-whisper/{get_settings().speech_lightweight_model}"
+
+
+def test_decode_audio_to_16k_mono_float32_normalizes_quiet_wav(tmp_path):
+    import io
+    import wave
+    import numpy as np
+    from app.utils.audio import decode_audio_to_16k_mono_float32
+
+    sr = 16000
+    t = np.linspace(0, 0.5, int(sr * 0.5), endpoint=False)
+    # Very quiet ~0.02 amplitude sine wave
+    quiet_pcm = (np.sin(2 * np.pi * 440.0 * t) * (0.02 * 32767)).astype(np.int16)
+    wav_path = tmp_path / "quiet.wav"
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(quiet_pcm.tobytes())
+
+    samples, dur_ms, rms = decode_audio_to_16k_mono_float32(wav_path)
+    assert 480 <= dur_ms <= 520
+    assert rms >= 0.01
+    assert float(np.max(np.abs(samples))) >= 0.15
