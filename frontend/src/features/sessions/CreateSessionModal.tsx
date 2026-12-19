@@ -4,8 +4,14 @@ import { useForm, useFieldArray } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2, UserPlus, X } from 'lucide-react';
-import { createSession, createStudent, getStudents, listQuestionBankItems } from '@/lib/api/endpoints';
+import { Plus, Shuffle, Trash2, UserPlus, X } from 'lucide-react';
+import {
+  createSession,
+  createStudent,
+  getStudents,
+  listQuestionBankItems,
+  listQuestionBankPdfs,
+} from '@/lib/api/endpoints';
 import { registerKnownSessionId } from '@/lib/sessionRegistry';
 import { useToast } from '@/hooks/useToast';
 import { extractErrorMessage } from '@/lib/api/client';
@@ -15,7 +21,9 @@ const sessionSchema = z.object({
   newStudentName: z.string().optional(),
   topic: z.string().min(3, 'Examination topic is required'),
   timeLimitMinutes: z.coerce.number().min(5).max(180).optional(),
+  maxQuestions: z.coerce.number().min(1).max(200).optional(),
   maxFollowups: z.coerce.number().min(0).max(5).optional(),
+  randomizeFromBank: z.boolean().optional(),
   questions: z
     .array(
       z.object({
@@ -51,7 +59,15 @@ export const CreateSessionModal: React.FC<{
     retry: false,
   });
 
+  const pdfsQuery = useQuery({
+    queryKey: ['question-bank', 'pdfs'],
+    queryFn: listQuestionBankPdfs,
+    enabled: open,
+    retry: false,
+  });
+
   const [registerInline, setRegisterInline] = React.useState(false);
+  const [selectedDocFilter, setSelectedDocFilter] = React.useState('');
   const [selectedBankIds, setSelectedBankIds] = React.useState<string[]>([]);
 
   const {
@@ -59,6 +75,7 @@ export const CreateSessionModal: React.FC<{
     control,
     handleSubmit,
     reset,
+    watch,
     formState: { errors },
   } = useForm<FormValues>({
     resolver: zodResolver(sessionSchema),
@@ -67,7 +84,9 @@ export const CreateSessionModal: React.FC<{
       newStudentName: '',
       topic: 'Operating Systems',
       timeLimitMinutes: 30,
+      maxQuestions: 5,
       maxFollowups: 2,
+      randomizeFromBank: false,
       questions: [
         {
           questionText: 'Explain how virtual memory and page tables translate virtual addresses.',
@@ -78,6 +97,16 @@ export const CreateSessionModal: React.FC<{
       ],
     },
   });
+
+  const watchedMaxQuestions = watch('maxQuestions');
+  const approvedItems = approvedBankQuery.data ?? [];
+  const filteredApprovedItems = React.useMemo(
+    () =>
+      selectedDocFilter
+        ? approvedItems.filter((q) => q.sourceDocumentId === selectedDocFilter)
+        : approvedItems,
+    [approvedItems, selectedDocFilter]
+  );
 
   const { fields, append, remove } = useFieldArray({ control, name: 'questions' });
 
@@ -93,16 +122,20 @@ export const CreateSessionModal: React.FC<{
         });
       }
 
-      if (values.questions.length === 0 && selectedBankIds.length === 0) {
-        throw new Error('Select at least one Approved Question Bank item or add a custom question');
+      const usingDocPool = Boolean(selectedDocFilter) && selectedBankIds.length === 0;
+      if (values.questions.length === 0 && selectedBankIds.length === 0 && !usingDocPool) {
+        throw new Error('Select Approved Question Bank items, pick a PDF pool with a Question Limit, or add a custom question');
       }
 
       const session = await createSession({
         studentId: values.studentId.trim(),
         topic: values.topic.trim(),
         timeLimitMinutes: values.timeLimitMinutes,
+        maxQuestions: values.maxQuestions,
         maxFollowups: values.maxFollowups,
+        randomizeFromBank: values.randomizeFromBank,
         questionBankIds: selectedBankIds.length > 0 ? selectedBankIds : undefined,
+        sourceDocumentId: usingDocPool ? selectedDocFilter : undefined,
         questions: values.questions.map((q, idx) => ({
           questionText: q.questionText.trim(),
           orderNumber: idx + 1,
@@ -118,9 +151,10 @@ export const CreateSessionModal: React.FC<{
       queryClient.invalidateQueries({ queryKey: ['sessions', 'known'] });
       pushToast({
         title: 'Viva session created',
-        description: `${session.sessionId} initialized for ${session.studentId}`,
+        description: `${session.sessionId} initialized with ${session.questions.length} question(s) for ${session.studentId}`,
         variant: 'success',
       });
+      setSelectedBankIds([]);
       reset();
       onClose();
       onCreated?.(session.sessionId);
@@ -220,7 +254,17 @@ export const CreateSessionModal: React.FC<{
                 {errors.topic && <p className="text-[11px] text-rose-400 mt-1">{errors.topic.message}</p>}
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-muted mb-1">Question Limit (maxQuestions)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={200}
+                    {...register('maxQuestions')}
+                    className="w-full rounded-lg border border-border bg-elevated px-3 py-2 text-xs text-ink"
+                  />
+                </div>
                 <div>
                   <label className="block text-[11px] font-medium text-muted mb-1">Time Limit (minutes)</label>
                   <input
@@ -232,7 +276,7 @@ export const CreateSessionModal: React.FC<{
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-medium text-muted mb-1">Max Follow-ups per Session</label>
+                  <label className="block text-[11px] font-medium text-muted mb-1">Max Follow-ups</label>
                   <input
                     type="number"
                     min={0}
@@ -243,41 +287,118 @@ export const CreateSessionModal: React.FC<{
                 </div>
               </div>
 
-              {(approvedBankQuery.data ?? []).length > 0 && (
-                <div className="space-y-2 rounded-xl border border-border bg-elevated/50 p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-ink">
-                      Approved Question Bank ({selectedBankIds.length} selected)
-                    </span>
-                  </div>
-                  <div className="max-h-36 overflow-y-auto space-y-1.5">
-                    {(approvedBankQuery.data ?? []).map((q) => {
-                      const checked = selectedBankIds.includes(q.questionId);
-                      return (
-                        <label
-                          key={q.questionId}
-                          className="flex items-start gap-2 rounded-lg border border-border/70 bg-surface px-2.5 py-1.5 text-[11px] cursor-pointer"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() =>
-                              setSelectedBankIds((prev) =>
-                                checked ? prev.filter((id) => id !== q.questionId) : [...prev, q.questionId]
-                              )
-                            }
-                            className="mt-0.5"
-                          />
-                          <span className="text-ink">
-                            <span className="font-mono text-cyan-300 mr-1">{q.questionId}</span>
-                            {q.questionText}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
+              <div className="space-y-2.5 rounded-xl border border-border bg-elevated/50 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-ink">
+                    Approved Question Bank ({selectedBankIds.length} selected · {filteredApprovedItems.length} available)
+                  </span>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-muted cursor-pointer">
+                    <input type="checkbox" {...register('randomizeFromBank')} className="rounded border-border" />
+                    <Shuffle className="w-3 h-3 text-cyan-300" />
+                    Randomize order
+                  </label>
                 </div>
-              )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={selectedDocFilter}
+                    onChange={(e) => {
+                      setSelectedDocFilter(e.target.value);
+                      setSelectedBankIds([]);
+                    }}
+                    className="flex-1 min-w-[180px] rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[11px] text-ink"
+                  >
+                    <option value="">All Approved Question Bank Items</option>
+                    {(pdfsQuery.data ?? []).map((doc) => (
+                      <option key={doc.docId} value={doc.docId}>
+                        PDF: {doc.originalFilename} ({doc.docId})
+                      </option>
+                    ))}
+                  </select>
+
+                  {filteredApprovedItems.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const limit = Math.max(1, Number(watchedMaxQuestions) || 5);
+                          setSelectedBankIds(filteredApprovedItems.slice(0, limit).map((q) => q.questionId));
+                        }}
+                        className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 px-2.5 py-1 text-[11px] text-cyan-200"
+                      >
+                        Select First {Number(watchedMaxQuestions) || 5}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const limit = Math.max(1, Number(watchedMaxQuestions) || 5);
+                          const copy = [...filteredApprovedItems];
+                          for (let i = copy.length - 1; i > 0; i--) {
+                            const j = Math.floor(Math.random() * (i + 1));
+                            [copy[i], copy[j]] = [copy[j], copy[i]];
+                          }
+                          setSelectedBankIds(copy.slice(0, limit).map((q) => q.questionId));
+                        }}
+                        className="rounded-lg border border-violet-500/40 bg-violet-500/10 hover:bg-violet-500/20 px-2.5 py-1 text-[11px] text-violet-200"
+                      >
+                        Pick Random {Number(watchedMaxQuestions) || 5}
+                      </button>
+                      {selectedBankIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedBankIds([])}
+                          className="rounded-lg border border-border bg-surface px-2 py-1 text-[11px] text-muted hover:text-ink"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {filteredApprovedItems.length === 0 ? (
+                  <p className="text-[11px] text-muted">
+                    No approved questions matched yet. In Question Bank → PDF Sources, click{' '}
+                    <strong className="text-ink">Import Questions (No AI)</strong> (or Approve drafts) first.
+                  </p>
+                ) : (
+                  <>
+                    {selectedDocFilter && selectedBankIds.length === 0 && (
+                      <p className="text-[11px] text-cyan-300">
+                        Auto-pool mode: creating the session will pick up to{' '}
+                        <strong>{Number(watchedMaxQuestions) || filteredApprovedItems.length}</strong> approved question(s) directly from{' '}
+                        <span className="font-mono">{selectedDocFilter}</span>.
+                      </p>
+                    )}
+                    <div className="max-h-40 overflow-y-auto space-y-1.5">
+                      {filteredApprovedItems.map((q) => {
+                        const checked = selectedBankIds.includes(q.questionId);
+                        return (
+                          <label
+                            key={q.questionId}
+                            className="flex items-start gap-2 rounded-lg border border-border/70 bg-surface px-2.5 py-1.5 text-[11px] cursor-pointer"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSelectedBankIds((prev) =>
+                                  checked ? prev.filter((id) => id !== q.questionId) : [...prev, q.questionId]
+                                )
+                              }
+                              className="mt-0.5"
+                            />
+                            <span className="text-ink">
+                              <span className="font-mono text-cyan-300 mr-1">{q.questionId}</span>
+                              {q.questionText}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
 
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -307,16 +428,15 @@ export const CreateSessionModal: React.FC<{
                           <option value="THEORY">THEORY</option>
                           <option value="CODE">CODE</option>
                         </select>
-                        {fields.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => remove(index)}
-                            className="text-muted hover:text-rose-400 p-1"
-                            aria-label="Remove question"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => remove(index)}
+                          className="text-muted hover:text-rose-400 p-1"
+                          aria-label="Remove question"
+                          title="Remove custom question"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                     <textarea

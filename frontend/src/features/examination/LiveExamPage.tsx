@@ -12,6 +12,7 @@ import {
   MessageSquarePlus,
   Mic,
   MicOff,
+  RefreshCw,
   Send,
   ShieldAlert,
   ShieldCheck,
@@ -33,6 +34,7 @@ import {
   startSession,
   submitAudioAnswer,
   submitTextAnswer,
+  transcribeSessionAudioPreview,
 } from '@/lib/api/endpoints';
 import { useVivaSocket } from '@/lib/websocket/VivaSocketProvider';
 import { useToast } from '@/hooks/useToast';
@@ -116,9 +118,11 @@ export const LiveExamPage: React.FC = () => {
   const multiFaceStreakRef = useRef(0);
   const lastIncidentAtRef = useRef<Record<string, number>>({});
 
-  // Microphone recording state (real MediaRecorder)
+  // Microphone recording state (real MediaRecorder + Web Audio level meter + live STT preview)
   const recorderRef = useRef<MediaRecorder | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
+  const micMeterTimerRef = useRef<number | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const recStartMsRef = useRef<number>(0);
   const pendingStopPromiseRef = useRef<Promise<{ blob: Blob; durationMs: number }> | null>(null);
@@ -126,9 +130,19 @@ export const LiveExamPage: React.FC = () => {
   const [micError, setMicError] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
+  const [micLevel, setMicLevel] = useState(0);
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   const [recordedDurationMs, setRecordedDurationMs] = useState<number>(0);
   const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
+  const [transcribingPreview, setTranscribingPreview] = useState(false);
+  const [liveTranscript, setLiveTranscript] = useState<{
+    questionId?: string;
+    transcript: string;
+    confidence?: number;
+    durationMs?: number;
+    model?: string | null;
+    routingPath?: string | null;
+  } | null>(null);
 
   useEffect(() => {
     if (!recordedBlob) {
@@ -137,7 +151,14 @@ export const LiveExamPage: React.FC = () => {
     }
     const url = URL.createObjectURL(recordedBlob);
     setRecordedAudioUrl(url);
-    return () => URL.revokeObjectURL(url);
+    const activeQuestionResult =
+    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
+    [...(answersQuery.data ?? [])]
+      .reverse()
+      .find((a) => a.questionId === currentQ?.questionId) ??
+    null;
+
+  return () => URL.revokeObjectURL(url);
   }, [recordedBlob]);
 
   const sessionQuery = useQuery({
@@ -165,11 +186,21 @@ export const LiveExamPage: React.FC = () => {
     }
   }, [proctoringQuery.data, identityVerified]);
 
-  // Subscribe to session WS events
+  // Subscribe to session WS events (including live TRANSCRIPT_UPDATE)
   useEffect(() => {
     if (!sessionId) return;
     return subscribeToSession(sessionId, (evt) => {
       setLiveEvents((prev) => [evt, ...prev].slice(0, 40));
+      if (evt.eventType === 'TRANSCRIPT_UPDATE' && evt.payload && typeof evt.payload === 'object') {
+        const p = evt.payload as { questionId?: string; transcript?: string };
+        if (typeof p.transcript === 'string' && p.transcript.trim()) {
+          setLiveTranscript((prev) => ({
+            ...prev,
+            questionId: p.questionId ?? prev?.questionId,
+            transcript: p.transcript!,
+          }));
+        }
+      }
     });
   }, [sessionId, subscribeToSession]);
 
@@ -179,14 +210,28 @@ export const LiveExamPage: React.FC = () => {
     if (!startIso || sessionQuery.data?.status !== 'ACTIVE') return;
     const base = new Date(startIso).getTime();
     const id = window.setInterval(() => setElapsedMs(Math.max(0, Date.now() - base)), 1000);
-    return () => window.clearInterval(id);
+    const activeQuestionResult =
+    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
+    [...(answersQuery.data ?? [])]
+      .reverse()
+      .find((a) => a.questionId === currentQ?.questionId) ??
+    null;
+
+  return () => window.clearInterval(id);
   }, [sessionQuery.data?.startedAt, sessionQuery.data?.status]);
 
   // Recording duration timer
   useEffect(() => {
     if (!recording) return;
     const id = window.setInterval(() => setRecSeconds((s) => s + 1), 1000);
-    return () => window.clearInterval(id);
+    const activeQuestionResult =
+    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
+    [...(answersQuery.data ?? [])]
+      .reverse()
+      .find((a) => a.questionId === currentQ?.questionId) ??
+    null;
+
+  return () => window.clearInterval(id);
   }, [recording]);
 
   // Prevent accidental unload while session is ACTIVE
@@ -197,12 +242,28 @@ export const LiveExamPage: React.FC = () => {
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+    const activeQuestionResult =
+    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
+    [...(answersQuery.data ?? [])]
+      .reverse()
+      .find((a) => a.questionId === currentQ?.questionId) ??
+    null;
+
+  return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [sessionQuery.data?.status]);
 
-  // Cleanup hardware streams on unmount
+  // Cleanup hardware streams & audio meter on unmount
   useEffect(() => {
-    return () => {
+    const activeQuestionResult =
+    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
+    [...(answersQuery.data ?? [])]
+      .reverse()
+      .find((a) => a.questionId === currentQ?.questionId) ??
+    null;
+
+  return () => {
+      if (micMeterTimerRef.current != null) window.clearInterval(micMeterTimerRef.current);
+      void audioCtxRef.current?.close().catch(() => undefined);
       streamRef.current?.getTracks().forEach((t) => t.stop());
       micStreamRef.current?.getTracks().forEach((t) => t.stop());
     };
@@ -565,7 +626,14 @@ export const LiveExamPage: React.FC = () => {
     const id = window.setInterval(() => {
       void runContinuousTickRef.current?.();
     }, 1500);
-    return () => window.clearInterval(id);
+    const activeQuestionResult =
+    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
+    [...(answersQuery.data ?? [])]
+      .reverse()
+      .find((a) => a.questionId === currentQ?.questionId) ??
+    null;
+
+  return () => window.clearInterval(id);
   }, [autoProctor, camPerm, sessionQuery.data?.status]);
 
   // Broadcast live camera/mic status and question progress to Management Monitoring Console
@@ -584,17 +652,98 @@ export const LiveExamPage: React.FC = () => {
     }).catch(() => undefined);
   }, [sessionId, sessionQuery.data, camPerm, micPerm, recording, identityVerified, questionIdx]);
 
+  const runTranscriptPreview = useCallback(
+    async (questionId: string | undefined, blob: Blob, durationMs: number) => {
+      if (!sessionId || !blob || blob.size === 0) return;
+      setTranscribingPreview(true);
+      try {
+        const mimeLower = (blob.type || '').toLowerCase();
+        const ext = mimeLower.includes('ogg') ? 'ogg' : mimeLower.includes('mp4') ? 'm4a' : 'webm';
+        const res = await transcribeSessionAudioPreview(sessionId, {
+          questionId,
+          audio: blob,
+          filename: `preview-${questionId || 'audio'}.${ext}`,
+          language,
+          durationMs,
+        });
+        setLiveTranscript({
+          questionId,
+          transcript: res.transcript?.trim() || '[No clear speech detected — speak closer to the mic or re-record]',
+          confidence: res.confidence,
+          durationMs: res.durationMs,
+          model: res.model,
+          routingPath: res.routingPath,
+        });
+      } catch (err) {
+        pushToast({
+          title: 'Speech preview failed',
+          description: extractErrorMessage(err).message,
+          variant: 'error',
+        });
+      } finally {
+        setTranscribingPreview(false);
+      }
+    },
+    [sessionId, language, pushToast]
+  );
+
+  const stopMicMeter = useCallback(() => {
+    if (micMeterTimerRef.current != null) {
+      window.clearInterval(micMeterTimerRef.current);
+      micMeterTimerRef.current = null;
+    }
+    setMicLevel(0);
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => undefined);
+      audioCtxRef.current = null;
+    }
+  }, []);
+
   const startRecording = async () => {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       setMicPerm('unsupported');
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      });
       micStreamRef.current?.getTracks().forEach((t) => t.stop());
       micStreamRef.current = stream;
       setMicPerm('granted');
       setMicError(null);
+
+      // Start lightweight Web Audio RMS level meter so speaker can confirm mic input
+      stopMicMeter();
+      try {
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          const source = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          source.connect(analyser);
+          audioCtxRef.current = ctx;
+          const samples = new Uint8Array(analyser.fftSize);
+          micMeterTimerRef.current = window.setInterval(() => {
+            analyser.getByteTimeDomainData(samples);
+            let sum = 0;
+            for (let i = 0; i < samples.length; i++) {
+              const norm = (samples[i] - 128) / 128;
+              sum += norm * norm;
+            }
+            const rms = Math.sqrt(sum / samples.length);
+            setMicLevel(Math.min(100, Math.round(rms * 350)));
+          }, 120);
+        }
+      } catch {
+        // Non-fatal if AudioContext unavailable
+      }
 
       const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
       const mimeType = candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
@@ -604,25 +753,31 @@ export const LiveExamPage: React.FC = () => {
         if (e.data.size > 0) audioChunksRef.current.push(e.data);
       };
 
+      const targetQuestionId = sessionQuery.data?.questions?.[questionIdx]?.questionId;
+
       pendingStopPromiseRef.current = new Promise((resolve) => {
         recorder.onstop = () => {
+          stopMicMeter();
           const elapsed = Math.max(500, Date.now() - recStartMsRef.current);
           const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || mimeType || 'audio/webm' });
           setRecordedBlob(blob);
           setRecordedDurationMs(elapsed);
           stream.getTracks().forEach((t) => t.stop());
           resolve({ blob, durationMs: elapsed });
+          void runTranscriptPreview(targetQuestionId, blob, elapsed);
         };
       });
 
       recorderRef.current = recorder;
       setRecordedBlob(null);
       setRecordedDurationMs(0);
+      setLiveTranscript(null);
       setRecSeconds(0);
       recStartMsRef.current = Date.now();
       recorder.start(250);
       setRecording(true);
     } catch (err) {
+      stopMicMeter();
       setMicPerm('denied');
       setMicError(err instanceof Error ? err.message : 'Microphone permission denied');
       pushToast({ title: 'Microphone permission denied', description: 'Allow microphone access or switch to text answer mode.', variant: 'error' });
@@ -631,6 +786,7 @@ export const LiveExamPage: React.FC = () => {
 
   const stopRecording = async () => {
     setRecording(false);
+    stopMicMeter();
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       recorderRef.current.stop();
       if (pendingStopPromiseRef.current) {
@@ -678,6 +834,12 @@ export const LiveExamPage: React.FC = () => {
     },
     onSuccess: (res) => {
       setLastResult(res);
+      setLiveTranscript({
+        questionId: res.questionId,
+        transcript: res.transcript,
+        durationMs: res.durationMs ?? undefined,
+        routingPath: res.evaluationRoutingPath,
+      });
       setRecordedBlob(null);
       setRecordedDurationMs(0);
       setTextAnswer('');
@@ -735,7 +897,14 @@ export const LiveExamPage: React.FC = () => {
   }
 
   if (sessionQuery.isError || !sessionQuery.data) {
-    return (
+    const activeQuestionResult =
+    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
+    [...(answersQuery.data ?? [])]
+      .reverse()
+      .find((a) => a.questionId === currentQ?.questionId) ??
+    null;
+
+  return (
       <UnavailableNotice
         title={`Unable to open exam session ${sessionId}`}
         message={extractErrorMessage(sessionQuery.error).message}
@@ -756,6 +925,13 @@ export const LiveExamPage: React.FC = () => {
   const timeLimitMs = session.timeLimitMinutes ? session.timeLimitMinutes * 60 * 1000 : null;
   const remainingMs = timeLimitMs != null ? Math.max(0, timeLimitMs - elapsedMs) : null;
   const canStartViva = !proctoringRequired || (camPerm === 'granted' && identityVerified);
+
+  const activeQuestionResult =
+    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
+    [...(answersQuery.data ?? [])]
+      .reverse()
+      .find((a) => a.questionId === currentQ?.questionId) ??
+    null;
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-4">
@@ -1001,6 +1177,24 @@ export const LiveExamPage: React.FC = () => {
                   </p>
                 )}
 
+                {recording && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-muted">
+                      <span>Mic input level</span>
+                      <span className="font-mono text-cyan-300">{micLevel}%</span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-surface overflow-hidden">
+                      <div
+                        className={cn(
+                          'h-full transition-all duration-100',
+                          micLevel > 15 ? 'bg-emerald-400' : 'bg-amber-400'
+                        )}
+                        style={{ width: `${Math.max(4, micLevel)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center gap-2.5">
                   {!recording ? (
                     <button
@@ -1022,10 +1216,41 @@ export const LiveExamPage: React.FC = () => {
                       Stop Recording
                     </button>
                   )}
+
+                  {recordedBlob && !recording && (
+                    <button
+                      type="button"
+                      disabled={transcribingPreview}
+                      onClick={() => void runTranscriptPreview(currentQ?.questionId, recordedBlob, recordedDurationMs)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface hover:bg-subtle disabled:opacity-50 px-3 py-2 text-xs font-medium text-ink"
+                    >
+                      <RefreshCw className={cn('w-3.5 h-3.5 text-cyan-300', transcribingPreview && 'animate-spin')} />
+                      {transcribingPreview ? 'Transcribing...' : 'Re-transcribe STT'}
+                    </button>
+                  )}
                 </div>
 
                 {recordedAudioUrl && !recording && (
                   <audio controls src={recordedAudioUrl} className="w-full h-9" />
+                )}
+
+                {(transcribingPreview || (liveTranscript && (!liveTranscript.questionId || liveTranscript.questionId === currentQ?.questionId))) && (
+                  <div className="rounded-lg border border-cyan-500/30 bg-surface/80 p-3 space-y-1 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-cyan-300">
+                        {transcribingPreview ? 'Transcribing audio locally via Faster-Whisper...' : 'Speech-to-Text Transcript'}
+                      </span>
+                      {liveTranscript?.model && !transcribingPreview && (
+                        <span className="font-mono text-[10px] text-muted">
+                          {liveTranscript.model}
+                          {liveTranscript.confidence != null ? ` · conf ${(liveTranscript.confidence * 100).toFixed(0)}%` : ''}
+                        </span>
+                      )}
+                    </div>
+                    {!transcribingPreview && liveTranscript && (
+                      <p className="text-ink leading-relaxed">{liveTranscript.transcript}</p>
+                    )}
+                  </div>
                 )}
               </div>
             ) : (
@@ -1075,25 +1300,25 @@ export const LiveExamPage: React.FC = () => {
             </div>
           </Panel>
 
-          {/* Latest AI Result Feedback */}
-          {lastResult && (
+          {/* Active Question Evaluation Feedback */}
+          {activeQuestionResult && (
             <Panel className="p-4 border-violet-500/30 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-ink">Latest Evaluation Output</span>
+                <span className="text-xs font-semibold text-ink">Evaluation Output ({currentQ?.questionId})</span>
                 <div className="flex items-center gap-2">
-                  <Badge variant="emerald">Score: {lastResult.semanticScore?.toFixed(1) ?? '—'}</Badge>
-                  <PathBadge path={lastResult.evaluationRoutingPath} />
+                  <Badge variant="emerald">Score: {activeQuestionResult.semanticScore?.toFixed(1) ?? '—'}</Badge>
+                  <PathBadge path={activeQuestionResult.evaluationRoutingPath} />
                 </div>
               </div>
               <p className="text-xs text-ink">
-                <span className="text-muted">Transcript:</span> {lastResult.transcript}
+                <span className="text-muted">Transcript:</span> {activeQuestionResult.transcript}
               </p>
-              {lastResult.feedback && <p className="text-[11px] text-muted">{lastResult.feedback}</p>}
-              {lastResult.communicationMetrics && (
+              {activeQuestionResult.feedback && <p className="text-[11px] text-muted">{activeQuestionResult.feedback}</p>}
+              {activeQuestionResult.communicationMetrics && (
                 <div className="flex flex-wrap gap-3 pt-1 text-[11px] font-mono text-cyan-300">
-                  <span>{lastResult.communicationMetrics.wordCount ?? 0} words</span>
-                  <span>{lastResult.communicationMetrics.wordsPerMinute ?? 0} WPM</span>
-                  <span>{lastResult.communicationMetrics.fillerWordCount ?? 0} fillers</span>
+                  <span>{activeQuestionResult.communicationMetrics.wordCount ?? 0} words</span>
+                  <span>{activeQuestionResult.communicationMetrics.wordsPerMinute ?? 0} WPM</span>
+                  <span>{activeQuestionResult.communicationMetrics.fillerWordCount ?? 0} fillers</span>
                 </div>
               )}
             </Panel>
@@ -1133,7 +1358,14 @@ export const LiveExamPage: React.FC = () => {
                     const [x, y, w, h] = det.bbox;
                     const isAlert = det.label !== 'face' && det.label !== 'person';
                     const color = isAlert ? '#fb7185' : '#22d3ee';
-                    return (
+                    const activeQuestionResult =
+    (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
+    [...(answersQuery.data ?? [])]
+      .reverse()
+      .find((a) => a.questionId === currentQ?.questionId) ??
+    null;
+
+  return (
                       <g key={`${det.label}-${idx}`}>
                         <rect
                           x={x}

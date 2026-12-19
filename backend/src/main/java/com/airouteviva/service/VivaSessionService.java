@@ -13,6 +13,7 @@ import com.airouteviva.dto.response.VivaQuestionResponse;
 import com.airouteviva.dto.response.VivaSessionResponse;
 import com.airouteviva.entity.*;
 import com.airouteviva.entity.enums.Complexity;
+import com.airouteviva.entity.enums.ExecutionPath;
 import com.airouteviva.entity.enums.Priority;
 import com.airouteviva.entity.enums.QuestionStatus;
 import com.airouteviva.entity.enums.SessionStatus;
@@ -39,6 +40,7 @@ import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -169,6 +171,7 @@ public class VivaSessionService {
         }
 
         if (request.getQuestionBankIds() != null && !request.getQuestionBankIds().isEmpty()) {
+            List<QuestionBankItem> chosenItems = new ArrayList<>();
             for (String bankId : request.getQuestionBankIds()) {
                 QuestionBankItem bankItem = questionBankItemRepository.findByQuestionId(bankId)
                         .orElseThrow(() -> new ResourceNotFoundException("Question bank item not found: " + bankId));
@@ -177,6 +180,49 @@ public class VivaSessionService {
                             "Only APPROVED questions can be assigned to Viva sessions (" + bankId + " is " + bankItem.getStatus() + ")"
                     );
                 }
+                chosenItems.add(bankItem);
+            }
+            if (Boolean.TRUE.equals(request.getRandomizeFromBank()) && chosenItems.size() > 1) {
+                Collections.shuffle(chosenItems);
+            }
+            int limit = (request.getMaxQuestions() != null && request.getMaxQuestions() > 0)
+                    ? Math.min(request.getMaxQuestions(), chosenItems.size())
+                    : chosenItems.size();
+            for (int i = 0; i < limit; i++) {
+                QuestionBankItem bankItem = chosenItems.get(i);
+                String qId = "Q-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+                VivaQuestion question = new VivaQuestion(
+                        qId,
+                        sessionId,
+                        bankItem.getQuestionText(),
+                        nextOrder++,
+                        bankItem.getQuestionFormat(),
+                        bankItem.getExpectedAnswer()
+                );
+                question.setSourceBankQuestionId(bankItem.getQuestionId());
+                question.setMaxMarks(bankItem.getMaxMarks());
+                question.setEvaluationRubric(bankItem.getEvaluationRubric());
+                question = questionRepository.save(question);
+                questionResponses.add(mapQuestion(question));
+            }
+        } else if (request.getSourceDocumentId() != null && !request.getSourceDocumentId().isBlank()) {
+            String docId = request.getSourceDocumentId().trim();
+            List<QuestionBankItem> docQuestions = new ArrayList<>(
+                    questionBankItemRepository.findBySourceDocumentIdAndStatusOrderByCreatedAtAsc(docId, QuestionStatus.APPROVED)
+            );
+            if (docQuestions.isEmpty()) {
+                throw new InvalidSessionStateException(
+                        "No APPROVED questions found for PDF document " + docId + ". Import and approve questions first."
+                );
+            }
+            if (Boolean.TRUE.equals(request.getRandomizeFromBank()) && docQuestions.size() > 1) {
+                Collections.shuffle(docQuestions);
+            }
+            int limit = (request.getMaxQuestions() != null && request.getMaxQuestions() > 0)
+                    ? Math.min(request.getMaxQuestions(), docQuestions.size())
+                    : docQuestions.size();
+            for (int i = 0; i < limit; i++) {
+                QuestionBankItem bankItem = docQuestions.get(i);
                 String qId = "Q-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
                 VivaQuestion question = new VivaQuestion(
                         qId,
@@ -417,6 +463,97 @@ public class VivaSessionService {
     }
 
     /**
+     * Live Audio Preview Transcription Flow:
+     * Validates uploaded audio, routes SPEECH_TO_TEXT through Go Router -> Python Faster-Whisper,
+     * publishes TRANSCRIPT_UPDATE over WebSocket, and returns transcript & metadata without grading/persisting an answer.
+     */
+    public Map<String, Object> transcribeAudioPreview(
+            String sessionId,
+            String questionId,
+            MultipartFile audio,
+            String language,
+            Long durationMs
+    ) {
+        VivaSession session = sessionRepository.findBySessionId(sessionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Session not found: " + sessionId));
+        SecurityUtils.assertStudentOwnsResource(session.getStudentId());
+        if (session.getStatus() != SessionStatus.ACTIVE) {
+            throw new InvalidSessionStateException("Audio transcription is only allowed during an ACTIVE session");
+        }
+
+        byte[] audioBytes = validateAudioFile(audio);
+        String cleanAudioBase64 = Base64.getEncoder().encodeToString(audioBytes);
+        String lang = language != null && !language.isBlank() ? language.trim() : "en";
+
+        Map<String, Object> sttPayload = new HashMap<>();
+        if (questionId != null && !questionId.isBlank()) {
+            sttPayload.put("questionId", questionId.trim());
+        }
+        sttPayload.put("audioBase64", cleanAudioBase64);
+        sttPayload.put("language", lang);
+        if (durationMs != null && durationMs > 0) {
+            sttPayload.put("durationMs", durationMs);
+            sttPayload.put("audioDurationMs", durationMs);
+        }
+
+        AIOrchestrationResult sttResult = aiOrchestrationService.orchestrateAIRequest(
+                sessionId,
+                WorkloadType.SPEECH_TO_TEXT,
+                Complexity.MEDIUM,
+                Priority.HIGH,
+                sttPayload
+        );
+
+        String transcript = "";
+        double confidence = 0.0;
+        Long resolvedDur = durationMs;
+        String model = null;
+        String device = null;
+        String status = "COMPLETED";
+
+        Object sttOut = sttResult.getExecutionOutput();
+        if (sttOut instanceof SpeechTranscriptionResponse sttResp) {
+            if (sttResp.getTranscript() != null) {
+                transcript = sttResp.getTranscript();
+            }
+            confidence = sttResp.getConfidence();
+            if (sttResp.getDurationMs() != null && sttResp.getDurationMs() > 0) {
+                resolvedDur = sttResp.getDurationMs();
+            }
+            model = sttResp.getModel();
+            device = sttResp.getDevice();
+            if (sttResp.getStatus() != null) status = sttResp.getStatus();
+        } else if (sttOut instanceof Map<?, ?> sttMap) {
+            String mapTranscript = extractString(sttMap, "transcript", "text");
+            if (mapTranscript != null) transcript = mapTranscript;
+            Double mapConf = extractDouble(sttMap, "confidence");
+            if (mapConf != null) confidence = mapConf;
+            Long mapDur = extractLong(sttMap, "durationMs", "audioDurationMs");
+            if (mapDur != null && mapDur > 0) resolvedDur = mapDur;
+            model = extractString(sttMap, "model");
+            device = extractString(sttMap, "device");
+            String mapStatus = extractString(sttMap, "status");
+            if (mapStatus != null) status = mapStatus;
+        }
+
+        String pathName = sttResult.getRoutingDecision().getSelectedPath().name();
+        if (questionId != null && !questionId.isBlank() && !transcript.isBlank()) {
+            eventPublisher.publishTranscriptUpdate(sessionId, questionId.trim(), transcript);
+        }
+
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("transcript", transcript);
+        resp.put("confidence", confidence);
+        resp.put("durationMs", resolvedDur != null ? resolvedDur : 0L);
+        resp.put("language", lang);
+        resp.put("model", model);
+        resp.put("device", device);
+        resp.put("routingPath", pathName);
+        resp.put("status", status);
+        return resp;
+    }
+
+    /**
      * Answer Submission Flow (Section 26):
      * 1. Validate session
      * 2. SPEECH_TO_TEXT AI workload if audio exists -> Go router -> Path -> Transcript
@@ -483,7 +620,10 @@ public class VivaSessionService {
                 }
             }
             if (transcript == null || transcript.isBlank()) {
-                transcript = "Speech processed via fallback path: " + sttResult.getRoutingDecision().getSelectedPath();
+                ExecutionPath sttPath = sttResult.getRoutingDecision().getSelectedPath();
+                transcript = sttPath == ExecutionPath.OFFLINE_FALLBACK
+                        ? "Speech processed via fallback path: OFFLINE_FALLBACK"
+                        : "[No clear speech detected]";
             }
             eventPublisher.publishTranscriptUpdate(sessionId, question.getQuestionId(), transcript);
         }
@@ -630,7 +770,7 @@ public class VivaSessionService {
                 ? request.getStudentAnswer().trim()
                 : null;
         if (studentAnswer == null && anchorQuestion != null) {
-            studentAnswer = answerRepository.findByQuestionId(anchorQuestion.getQuestionId())
+            studentAnswer = answerRepository.findTopByQuestionIdOrderBySubmittedAtDesc(anchorQuestion.getQuestionId())
                     .map(VivaAnswer::getTranscript)
                     .orElse(null);
         }

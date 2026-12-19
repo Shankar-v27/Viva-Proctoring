@@ -209,6 +209,32 @@ export async function submitTextAnswer(sessionId: string, payload: SubmitAnswerR
   return data;
 }
 
+export async function transcribeSessionAudioPreview(
+  sessionId: string,
+  params: {
+    questionId?: string;
+    audio: Blob;
+    filename?: string;
+    language?: string;
+    durationMs?: number;
+  }
+): Promise<import('@/types/api').AudioTranscribePreviewResponse> {
+  const form = new FormData();
+  if (params.questionId) form.append('questionId', params.questionId);
+  form.append('audio', params.audio, params.filename || 'answer.webm');
+  if (params.language) form.append('language', params.language);
+  if (params.durationMs != null && params.durationMs > 0) {
+    form.append('durationMs', String(Math.round(params.durationMs)));
+  }
+
+  const { data } = await apiClient.post<import('@/types/api').AudioTranscribePreviewResponse>(
+    `/api/viva/sessions/${encodeURIComponent(sessionId)}/transcribe`,
+    form,
+    { headers: { 'Content-Type': 'multipart/form-data' } }
+  );
+  return data;
+}
+
 export async function submitAudioAnswer(
   sessionId: string,
   params: {
@@ -463,5 +489,36 @@ export async function generateQuestionBankItems(
   payload: GenerateQuestionsRequest
 ): Promise<QuestionGenerationResponse> {
   const { data } = await apiClient.post<QuestionGenerationResponse>('/api/question-bank/generate', payload);
+  return data;
+}
+
+export async function importQuestionsFromPdf(
+  docId: string,
+  options?: {
+    subject?: string;
+    topic?: string;
+    difficulty?: QuestionDifficulty;
+    questionFormat?: string;
+    marksPerQuestion?: number;
+    autoApprove?: boolean;
+    maxImport?: number;
+  }
+): Promise<import('@/types/api').DirectPdfImportResult> {
+  const { data } = await apiClient.post<import('@/types/api').DirectPdfImportResult>(
+    `/api/question-bank/pdfs/${encodeURIComponent(docId)}/import`,
+    options ?? {}
+  );
+  return data;
+}
+
+export async function approveQuestionBankBulk(options: {
+  questionIds?: string[];
+  sourceDocumentId?: string;
+  approveAllDrafts?: boolean;
+}): Promise<import('@/types/api').BulkApproveResult> {
+  const { data } = await apiClient.post<import('@/types/api').BulkApproveResult>(
+    '/api/question-bank/questions/approve-bulk',
+    options
+  );
   return data;
 }

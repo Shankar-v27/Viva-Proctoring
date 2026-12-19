@@ -116,6 +116,32 @@ export interface QuestionBankAIStatus {
   goRouter: Record<string, unknown>;
 }
 
+export interface DirectPdfImportResult {
+  docId: string;
+  filename: string;
+  detectedCount: number;
+  importedCount: number;
+  skippedDuplicates: number;
+  autoApproved: boolean;
+  questions: QuestionBankItemResponse[];
+}
+
+export interface BulkApproveResult {
+  approvedCount: number;
+  questions: QuestionBankItemResponse[];
+}
+
+export interface AudioTranscribePreviewResponse {
+  transcript: string;
+  confidence: number;
+  durationMs: number;
+  language: string;
+  model?: string | null;
+  device?: string | null;
+  routingPath?: string | null;
+  status: string;
+}
+
 export type Complexity = 'LOW' | 'MEDIUM' | 'HIGH';
 export type Priority = 'LOW' | 'MEDIUM' | 'HIGH';
 export type SessionStatus = 'CREATED' | 'ACTIVE' | 'COMPLETED' | 'CANCELLED';
@@ -223,6 +249,8 @@ export interface CreateSessionRequest {
   topic: string;
   questions?: CreateQuestionRequest[];
   questionBankIds?: string[];
+  sourceDocumentId?: string;
+  randomizeFromBank?: boolean;
   timeLimitMinutes?: number;
   maxQuestions?: number;
   maxFollowups?: number;

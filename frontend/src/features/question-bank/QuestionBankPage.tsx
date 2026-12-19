@@ -17,12 +17,14 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  approveQuestionBankBulk,
   approveQuestionBankItem,
   archiveQuestionBankItem,
   createQuestionBankItem,
   deleteQuestionBankDraft,
   generateQuestionBankItems,
   getQuestionBankAIStatus,
+  importQuestionsFromPdf,
   listQuestionBankItems,
   listQuestionBankPdfs,
   updateQuestionBankItem,
@@ -64,6 +66,7 @@ export const QuestionBankPage: React.FC = () => {
 
   // PDF upload & preview state
   const [pdfSubject, setPdfSubject] = useState('Computer Science');
+  const [autoApproveImport, setAutoApproveImport] = useState(true);
   const [selectedDoc, setSelectedDoc] = useState<QuestionBankDocumentResponse | null>(null);
 
   // AI generation state
@@ -164,9 +167,44 @@ export const QuestionBankPage: React.FC = () => {
     mutationFn: approveQuestionBankItem,
     onSuccess: (item) => {
       queryClient.invalidateQueries({ queryKey: ['question-bank', 'items'] });
+      queryClient.invalidateQueries({ queryKey: ['question-bank', 'approved'] });
       pushToast({ title: `Approved ${item.questionId}`, variant: 'success' });
     },
     onError: (err) => pushToast({ title: 'Approve failed', description: extractErrorMessage(err).message, variant: 'error' }),
+  });
+
+  const approveBulkMut = useMutation({
+    mutationFn: () => approveQuestionBankBulk({ approveAllDrafts: true }),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['question-bank', 'items'] });
+      queryClient.invalidateQueries({ queryKey: ['question-bank', 'approved'] });
+      pushToast({
+        title: `Approved ${res.approvedCount} draft question(s)`,
+        description: 'Ready to assign in Viva Sessions.',
+        variant: 'success',
+      });
+    },
+    onError: (err) => pushToast({ title: 'Bulk approve failed', description: extractErrorMessage(err).message, variant: 'error' }),
+  });
+
+  const importPdfMut = useMutation({
+    mutationFn: (doc: QuestionBankDocumentResponse) =>
+      importQuestionsFromPdf(doc.docId, {
+        subject: doc.subject || pdfSubject.trim() || 'General',
+        autoApprove: autoApproveImport,
+      }),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['question-bank', 'items'] });
+      queryClient.invalidateQueries({ queryKey: ['question-bank', 'approved'] });
+      pushToast({
+        title: `Imported ${res.importedCount} question(s) from PDF (No AI)`,
+        description: `Detected ${res.detectedCount}${res.skippedDuplicates > 0 ? ` · ${res.skippedDuplicates} duplicate(s) skipped` : ''}${res.autoApproved ? ' · Auto-approved for sessions' : ' · Saved as DRAFT'}`,
+        variant: 'success',
+      });
+      setTab('bank');
+    },
+    onError: (err) =>
+      pushToast({ title: 'Direct PDF import failed', description: extractErrorMessage(err).message, variant: 'error' }),
   });
 
   const archiveMut = useMutation({
@@ -457,14 +495,27 @@ export const QuestionBankPage: React.FC = () => {
                   <option value="HARD">HARD</option>
                 </select>
               </div>
-              <div className="relative w-full sm:w-56">
-                <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-2" />
-                <input
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search questions..."
-                  className="w-full rounded-lg border border-border bg-elevated pl-8 pr-3 py-1.5 text-xs text-ink"
-                />
+              <div className="flex items-center gap-2">
+                {items.some((i) => i.status === 'DRAFT') && (
+                  <button
+                    type="button"
+                    disabled={approveBulkMut.isPending}
+                    onClick={() => approveBulkMut.mutate()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-2.5 py-1.5 text-[11px] font-medium text-white shrink-0"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {approveBulkMut.isPending ? 'Approving...' : 'Approve All Drafts'}
+                  </button>
+                )}
+                <div className="relative w-full sm:w-56">
+                  <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-2" />
+                  <input
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search questions..."
+                    className="w-full rounded-lg border border-border bg-elevated pl-8 pr-3 py-1.5 text-xs text-ink"
+                  />
+                </div>
               </div>
             </div>
 
@@ -591,6 +642,15 @@ export const QuestionBankPage: React.FC = () => {
               <p className="text-[11px] text-muted">
                 PDFs are validated by magic bytes, stored locally, never executed, and reused across future generations. Scanned PDFs automatically run local OCR.
               </p>
+              <label className="flex items-center gap-2 text-xs text-ink pt-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoApproveImport}
+                  onChange={(e) => setAutoApproveImport(e.target.checked)}
+                  className="rounded border-border"
+                />
+                Auto-approve directly imported PDF questions
+              </label>
             </div>
           </Panel>
 
@@ -636,18 +696,29 @@ export const QuestionBankPage: React.FC = () => {
                           Preview
                         </button>
                         {(doc.status === 'EXTRACTED' || doc.status === 'OCR_EXTRACTED') && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setGenSourceType('PDF_DOCUMENT');
-                              setGenDocId(doc.docId);
-                              if (doc.subject) setGenSubject(doc.subject);
-                              setTab('generate');
-                            }}
-                            className="rounded-lg bg-violet-600 hover:bg-violet-500 px-2.5 py-1 text-[11px] text-white"
-                          >
-                            Use for AI Generation
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              disabled={importPdfMut.isPending}
+                              onClick={() => importPdfMut.mutate(doc)}
+                              className="rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-2.5 py-1 text-[11px] font-medium text-white"
+                              title="Parse existing questions directly from PDF text without Ollama or external API"
+                            >
+                              {importPdfMut.isPending ? 'Importing...' : 'Import Questions (No AI)'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setGenSourceType('PDF_DOCUMENT');
+                                setGenDocId(doc.docId);
+                                if (doc.subject) setGenSubject(doc.subject);
+                                setTab('generate');
+                              }}
+                              className="rounded-lg bg-violet-600 hover:bg-violet-500 px-2.5 py-1 text-[11px] text-white"
+                            >
+                              Use for AI Generation
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>

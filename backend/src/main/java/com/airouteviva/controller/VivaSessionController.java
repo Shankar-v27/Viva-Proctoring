@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/viva/sessions")
@@ -80,6 +81,18 @@ public class VivaSessionController {
             @Valid @RequestBody SubmitAnswerRequest request
     ) {
         return ResponseEntity.status(HttpStatus.CREATED).body(sessionService.submitAnswer(sessionId, request));
+    }
+
+    @PostMapping(value = "/{sessionId}/transcribe", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Transcribe spoken audio preview", description = "Runs Go Router + local Faster-Whisper STT and returns live transcript without grading yet")
+    public ResponseEntity<Map<String, Object>> transcribeAudioPreview(
+            @PathVariable String sessionId,
+            @RequestParam(value = "questionId", required = false) String questionId,
+            @RequestPart("audio") MultipartFile audio,
+            @RequestParam(value = "language", required = false) String language,
+            @RequestParam(value = "durationMs", required = false) Long durationMs
+    ) {
+        return ResponseEntity.ok(sessionService.transcribeAudioPreview(sessionId, questionId, audio, language, durationMs));
     }
 
     @PostMapping(value = "/{sessionId}/answers/audio", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
