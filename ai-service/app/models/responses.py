@@ -65,6 +65,9 @@ class SpeechTranscriptionResponse(BaseModel):
     text: str
     language: str
     segments: List[SpeechSegment] = Field(default_factory=list)
+    pauseCount: Optional[int] = None
+    longestPauseMs: Optional[int] = None
+    activeSpeechMs: Optional[int] = None
 
     # Runtime telemetry
     processingTimeMs: float

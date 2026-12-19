@@ -57,6 +57,8 @@ class CommunicationAnalysisRequest(BaseModel):
     durationMs: Optional[int] = Field(default=None, ge=0)
     segments: Optional[List[Dict[str, Any]]] = Field(default=None)
     pauseCount: Optional[int] = Field(default=None, ge=0)
+    activeSpeechMs: Optional[int] = Field(default=None, ge=0)
+    longestPauseMs: Optional[int] = Field(default=None, ge=0)
     fillerWords: Optional[List[str]] = Field(default=None)
     language: Optional[str] = Field(default="en")
 

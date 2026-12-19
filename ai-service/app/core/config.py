@@ -127,7 +127,22 @@ class Settings(BaseSettings):
 
     # Communication analysis settings
     filler_words: List[str] = Field(
-        default=["um", "uh", "like", "you know", "actually", "basically"],
+        default=[
+            "um",
+            "uh",
+            "uhm",
+            "er",
+            "erm",
+            "hmm",
+            "ah",
+            "like",
+            "you know",
+            "actually",
+            "basically",
+            "i mean",
+            "sort of",
+            "kind of",
+        ],
         validation_alias="FILLER_WORDS",
     )
     pause_threshold_ms: int = Field(

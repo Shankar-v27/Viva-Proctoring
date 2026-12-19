@@ -3,6 +3,9 @@ package com.airouteviva.client.python.dto;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
+import java.util.List;
+import java.util.Map;
+
 @JsonIgnoreProperties(ignoreUnknown = true)
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class SpeechTranscriptionResponse {
@@ -10,6 +13,10 @@ public class SpeechTranscriptionResponse {
     private double confidence;
     private Long durationMs;
     private String language;
+    private List<Map<String, Object>> segments;
+    private Integer pauseCount;
+    private Integer longestPauseMs;
+    private Integer activeSpeechMs;
     private Double processingTimeMs;
     private String model;
     private String device;
@@ -54,6 +61,38 @@ public class SpeechTranscriptionResponse {
 
     public void setLanguage(String language) {
         this.language = language;
+    }
+
+    public List<Map<String, Object>> getSegments() {
+        return segments;
+    }
+
+    public void setSegments(List<Map<String, Object>> segments) {
+        this.segments = segments;
+    }
+
+    public Integer getPauseCount() {
+        return pauseCount;
+    }
+
+    public void setPauseCount(Integer pauseCount) {
+        this.pauseCount = pauseCount;
+    }
+
+    public Integer getLongestPauseMs() {
+        return longestPauseMs;
+    }
+
+    public void setLongestPauseMs(Integer longestPauseMs) {
+        this.longestPauseMs = longestPauseMs;
+    }
+
+    public Integer getActiveSpeechMs() {
+        return activeSpeechMs;
+    }
+
+    public void setActiveSpeechMs(Integer activeSpeechMs) {
+        this.activeSpeechMs = activeSpeechMs;
     }
 
     public Double getProcessingTimeMs() {

@@ -125,6 +125,9 @@ export const ProctoringPage: React.FC = () => {
   const allEvents = eventsQuery.data ?? [];
   const filteredEvents = useMemo(() => {
     if (eventFilter === 'ALL') return allEvents;
+    if (eventFilter === 'IDENTITY_VERIFIED') {
+      return allEvents.filter((ev) => ev.eventType === 'IDENTITY_VERIFIED' || ev.eventType === 'IDENTITY_FAILED');
+    }
     return allEvents.filter((ev) => ev.eventType === eventFilter);
   }, [allEvents, eventFilter]);
 

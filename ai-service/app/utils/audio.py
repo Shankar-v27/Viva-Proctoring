@@ -206,3 +206,84 @@ def decode_audio_to_16k_mono_float32(audio_path: Path) -> Tuple[object, int, flo
         samples = np.clip(samples * gain, -1.0, 1.0).astype(np.float32, copy=False)
 
     return samples, duration_ms, rms
+
+
+def measure_audio_silence_gaps(
+    samples: Any,
+    sample_rate: int = 16000,
+    pause_threshold_ms: int = 700,
+    frame_ms: int = 20,
+) -> dict[str, int]:
+    """Measure mid-speech silence pauses directly from a 16 kHz mono float32 waveform.
+
+    Leading and trailing silence outside the candidate's first and last audible frames
+    are excluded so pre/post-recording delays are not miscounted as speaking pauses.
+    """
+    import numpy as np
+
+    arr = np.asarray(samples, dtype=np.float32)
+    if arr.size == 0 or sample_rate <= 0:
+        return {"pauseCount": 0, "longestPauseMs": 0, "activeSpeechMs": 0}
+
+    frame_len = max(1, int(sample_rate * (frame_ms / 1000.0)))
+    usable = (arr.size // frame_len) * frame_len
+    if usable == 0:
+        return {"pauseCount": 0, "longestPauseMs": 0, "activeSpeechMs": 0}
+
+    frames = arr[:usable].reshape(-1, frame_len)
+    frame_rms = np.sqrt(np.mean(np.square(frames), axis=1))
+    if frame_rms.size == 0:
+        return {"pauseCount": 0, "longestPauseMs": 0, "activeSpeechMs": 0}
+
+    p90 = float(np.percentile(frame_rms, 90))
+    # Silence floor adapts to background room hum while staying robust on quiet laptop mics.
+    speech_thresh = max(0.012, min(0.06, p90 * 0.14))
+    voiced = frame_rms >= speech_thresh
+    voiced_indices = np.flatnonzero(voiced)
+    if voiced_indices.size == 0:
+        return {"pauseCount": 0, "longestPauseMs": 0, "activeSpeechMs": 0}
+
+    first_idx = int(voiced_indices[0])
+    last_idx = int(voiced_indices[-1])
+    span = voiced[first_idx : last_idx + 1]
+
+    # Bridge tiny consonant closures (<= 100 ms) inside continuous words/phrases.
+    max_micro_dip_frames = max(1, 100 // frame_ms)
+    smoothed = span.copy()
+    i = 0
+    n = smoothed.size
+    while i < n:
+        if not smoothed[i]:
+            j = i
+            while j < n and not smoothed[j]:
+                j += 1
+            if 0 < i and j < n and (j - i) <= max_micro_dip_frames:
+                smoothed[i:j] = True
+            i = j
+        else:
+            i += 1
+
+    pause_count = 0
+    longest_pause_ms = 0
+    active_frames = int(np.sum(smoothed))
+
+    i = 0
+    while i < n:
+        if not smoothed[i]:
+            j = i
+            while j < n and not smoothed[j]:
+                j += 1
+            gap_ms = (j - i) * frame_ms
+            if gap_ms >= pause_threshold_ms:
+                pause_count += 1
+                if gap_ms > longest_pause_ms:
+                    longest_pause_ms = gap_ms
+            i = j
+        else:
+            i += 1
+
+    return {
+        "pauseCount": int(pause_count),
+        "longestPauseMs": int(longest_pause_ms),
+        "activeSpeechMs": int(active_frames * frame_ms),
+    }

@@ -38,6 +38,8 @@ async def analyze_communication(
         speaking_duration_ms=duration_ms,
         segments=payload.segments,
         pause_count_override=payload.pauseCount,
+        active_speech_ms=payload.activeSpeechMs,
+        longest_pause_ms=payload.longestPauseMs,
         filler_words_override=payload.fillerWords,
     )
     log_inference(

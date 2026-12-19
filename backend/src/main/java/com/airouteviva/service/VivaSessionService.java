@@ -580,6 +580,10 @@ public class VivaSessionService {
         String transcript = request.getTranscript();
         Long resolvedDurationMs = request.getDurationMs();
         String cleanAudioBase64 = stripDataUriPrefix(request.getAudioBase64());
+        List<?> sttSegments = null;
+        Integer sttPauseCount = null;
+        Integer sttActiveSpeechMs = null;
+        Integer sttLongestPauseMs = null;
 
         // 1. SPEECH_TO_TEXT routing when real audio is supplied
         if (cleanAudioBase64 != null && !cleanAudioBase64.isBlank()) {
@@ -609,6 +613,10 @@ public class VivaSessionService {
                 if ((resolvedDurationMs == null || resolvedDurationMs <= 0) && sttResp.getDurationMs() != null && sttResp.getDurationMs() > 0) {
                     resolvedDurationMs = sttResp.getDurationMs();
                 }
+                sttSegments = sttResp.getSegments();
+                sttPauseCount = sttResp.getPauseCount();
+                sttActiveSpeechMs = sttResp.getActiveSpeechMs();
+                sttLongestPauseMs = sttResp.getLongestPauseMs();
             } else if (sttOut instanceof Map<?, ?> sttMap) {
                 String mapTranscript = extractString(sttMap, "transcript", "text");
                 if (mapTranscript != null && !mapTranscript.isBlank()) {
@@ -618,6 +626,12 @@ public class VivaSessionService {
                 if ((resolvedDurationMs == null || resolvedDurationMs <= 0) && mapDur != null && mapDur > 0) {
                     resolvedDurationMs = mapDur;
                 }
+                if (sttMap.get("segments") instanceof List<?> segList) {
+                    sttSegments = segList;
+                }
+                sttPauseCount = extractInteger(sttMap, "pauseCount");
+                sttActiveSpeechMs = extractInteger(sttMap, "activeSpeechMs");
+                sttLongestPauseMs = extractInteger(sttMap, "longestPauseMs");
             }
             if (transcript == null || transcript.isBlank()) {
                 ExecutionPath sttPath = sttResult.getRoutingDecision().getSelectedPath();
@@ -698,6 +712,18 @@ public class VivaSessionService {
             if (resolvedDurationMs != null && resolvedDurationMs > 0) {
                 commPayload.put("speakingDurationMs", resolvedDurationMs);
                 commPayload.put("durationMs", resolvedDurationMs);
+            }
+            if (sttSegments != null && !sttSegments.isEmpty()) {
+                commPayload.put("segments", sttSegments);
+            }
+            if (sttPauseCount != null) {
+                commPayload.put("pauseCount", sttPauseCount);
+            }
+            if (sttActiveSpeechMs != null) {
+                commPayload.put("activeSpeechMs", sttActiveSpeechMs);
+            }
+            if (sttLongestPauseMs != null) {
+                commPayload.put("longestPauseMs", sttLongestPauseMs);
             }
             if (request.getLanguage() != null && !request.getLanguage().isBlank()) {
                 commPayload.put("language", request.getLanguage().trim());

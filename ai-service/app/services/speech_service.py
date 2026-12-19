@@ -12,6 +12,7 @@ from app.core.model_registry import ModelRegistry
 from app.models.responses import SpeechSegment, SpeechTranscriptionResponse
 from app.utils.audio import (
     decode_audio_to_16k_mono_float32,
+    measure_audio_silence_gaps,
     probe_audio_duration_ms,
     temporary_audio_file,
 )
@@ -125,15 +126,20 @@ class SpeechService:
 
                 audio_input: Any = str(audio_path)
                 rms_energy = 0.0
-                if supports_tuned_args:
-                    try:
-                        waveform, decoded_dur_ms, rms_energy = decode_audio_to_16k_mono_float32(audio_path)
-                        if getattr(waveform, "size", 0) > 0:
+                gap_metrics: dict[str, int] | None = None
+                try:
+                    waveform, decoded_dur_ms, rms_energy = decode_audio_to_16k_mono_float32(audio_path)
+                    if getattr(waveform, "size", 0) > 0:
+                        if supports_tuned_args:
                             audio_input = waveform
-                            if duration_ms == 0 and decoded_dur_ms > 0:
-                                duration_ms = decoded_dur_ms
-                    except Exception:
-                        audio_input = str(audio_path)
+                        if duration_ms == 0 and decoded_dur_ms > 0:
+                            duration_ms = decoded_dur_ms
+                        gap_metrics = measure_audio_silence_gaps(
+                            waveform,
+                            pause_threshold_ms=self.settings.pause_threshold_ms,
+                        )
+                except Exception:
+                    audio_input = str(audio_path)
 
                 def _run_whisper(use_vad: bool) -> tuple[List[SpeechSegment], List[str], List[float], Any]:
                     if supports_tuned_args:
@@ -149,11 +155,12 @@ class SpeechService:
                         if use_vad:
                             kwargs["vad_parameters"] = {
                                 "threshold": 0.35,
-                                "min_silence_duration_ms": 500,
-                                "speech_pad_ms": 250,
+                                "min_silence_duration_ms": 400,
+                                "speech_pad_ms": 200,
                             }
                         if lang_arg is None or lang_arg.lower().startswith("en"):
                             kwargs["initial_prompt"] = (
+                                "Um, uh, uhm, er, ah, hmm, like, you know, actually, basically. "
                                 "Technical computer science and engineering viva examination answer."
                             )
                         segments_iter, run_info = model.transcribe(audio_input, **kwargs)
@@ -217,6 +224,9 @@ class SpeechService:
             text=full_text,
             language=detected_lang,
             segments=segments,
+            pauseCount=gap_metrics["pauseCount"] if gap_metrics is not None else None,
+            longestPauseMs=gap_metrics["longestPauseMs"] if gap_metrics is not None else None,
+            activeSpeechMs=gap_metrics["activeSpeechMs"] if gap_metrics is not None else None,
             processingTimeMs=elapsed_ms,
             model=f"faster-whisper/{model_size}",
             device=self.device,

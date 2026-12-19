@@ -30,6 +30,8 @@ class CommunicationService:
         speaking_duration_ms: Optional[int] = None,
         segments: Optional[List[Dict[str, Any]]] = None,
         pause_count_override: Optional[int] = None,
+        active_speech_ms: Optional[int] = None,
+        longest_pause_ms: Optional[int] = None,
         filler_words_override: Optional[List[str]] = None,
     ) -> CommunicationAnalysisResponse:
         start = time.perf_counter()
@@ -51,10 +53,15 @@ class CommunicationService:
         configured_fillers = filler_words_override or self.settings.filler_words
         filler_count, matched = count_filler_words(transcript, configured_fillers)
 
+        segment_pauses = (
+            count_pauses_from_segments(segments, self.settings.pause_threshold_ms)
+            if segments
+            else 0
+        )
         if pause_count_override is not None:
-            pause_count = pause_count_override
+            pause_count = max(pause_count_override, segment_pauses)
         elif segments:
-            pause_count = count_pauses_from_segments(segments, self.settings.pause_threshold_ms)
+            pause_count = segment_pauses
         else:
             pause_count = count_pause_markers(transcript)
 
@@ -63,6 +70,8 @@ class CommunicationService:
             duration_ms=duration_ms,
             segments=segments,
             pause_count=pause_count,
+            audio_active_speech_ms=active_speech_ms,
+            audio_longest_pause_ms=longest_pause_ms,
         )
         grammar = compute_grammar_indicators(transcript)
 
