@@ -3,7 +3,6 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import {
-  AlertTriangle,
   Camera,
   CheckCircle2,
   ChevronLeft,
@@ -29,7 +28,6 @@ import {
   generateFollowUp,
   getSession,
   getSessionAnswers,
-  getSessionProctoringEvents,
   sendLiveProctoringTelemetry,
   startSession,
   submitAudioAnswer,
@@ -40,15 +38,12 @@ import { useVivaSocket } from '@/lib/websocket/VivaSocketProvider';
 import { useToast } from '@/hooks/useToast';
 import { extractErrorMessage } from '@/lib/api/client';
 import { Badge, Panel, StatusDot, UnavailableNotice } from '@/components/ui/Primitives';
-import { PathBadge } from '@/components/routing/PathBadge';
-import { SeverityBadge } from '@/components/ui/SessionStatusBadge';
-import { cn, formatDurationMs, formatTimestamp } from '@/utils/cn';
+import { cn, formatDurationMs } from '@/utils/cn';
 import type {
   ProctoringEventResponse,
   ProctoringEventType,
   VisionAnalysisPayload,
   VivaAnswerResponse,
-  VivaWebSocketEvent,
 } from '@/types/api';
 
 type PermissionState = 'idle' | 'granted' | 'denied' | 'unsupported';
@@ -87,7 +82,6 @@ export const LiveExamPage: React.FC = () => {
   const [textAnswer, setTextAnswer] = useState('');
   const [language, setLanguage] = useState('en');
   const [lastResult, setLastResult] = useState<VivaAnswerResponse | null>(null);
-  const [liveEvents, setLiveEvents] = useState<VivaWebSocketEvent[]>([]);
   const [elapsedMs, setElapsedMs] = useState(0);
 
   // Camera & live vision state (real getUserMedia)
@@ -95,9 +89,6 @@ export const LiveExamPage: React.FC = () => {
   const streamRef = useRef<MediaStream | null>(null);
   const [camPerm, setCamPerm] = useState<PermissionState>('idle');
   const [camError, setCamError] = useState<string | null>(null);
-  const [refImageBlob, setRefImageBlob] = useState<Blob | null>(null);
-  const [proctorType, setProctorType] = useState<ProctoringEventType>('FACE_ABSENT');
-  const [autoProctor, setAutoProctor] = useState(true);
   const [visionTelemetry, setVisionTelemetry] = useState<LiveVisionTelemetry | null>(null);
   const [activeAlertBanner, setActiveAlertBanner] = useState<string | null>(null);
   const [identityVerified, setIdentityVerified] = useState(false);
@@ -166,24 +157,30 @@ export const LiveExamPage: React.FC = () => {
     enabled: Boolean(sessionId),
   });
 
-  const proctoringQuery = useQuery({
-    queryKey: ['proctoring', sessionId],
-    queryFn: () => getSessionProctoringEvents(sessionId),
-    enabled: Boolean(sessionId),
-  });
-
-  // Check if identity was already verified earlier in persisted events
+  // Enforce fresh camera, microphone, and local identity verification per session
   useEffect(() => {
-    if (!identityVerified && proctoringQuery.data?.some((e) => e.eventType === 'IDENTITY_VERIFIED')) {
-      setIdentityVerified(true);
-    }
-  }, [proctoringQuery.data, identityVerified]);
+    setQuestionIdx(0);
+    setTextAnswer('');
+    setLastResult(null);
+    setLiveTranscript(null);
+    setRecordedBlob(null);
+    setRecordedDurationMs(0);
+    setCamPerm('idle');
+    setCamError(null);
+    setMicPerm('idle');
+    setMicError(null);
+    setIdentityVerified(false);
+    setIdentityStatus(null);
+    setVisionTelemetry(null);
+    setActiveAlertBanner(null);
+    absenceStartRef.current = null;
+    multiFaceStreakRef.current = 0;
+  }, [sessionId]);
 
-  // Subscribe to session WS events (including live TRANSCRIPT_UPDATE)
+  // Subscribe to session WS events (live TRANSCRIPT_UPDATE)
   useEffect(() => {
     if (!sessionId) return;
     return subscribeToSession(sessionId, (evt) => {
-      setLiveEvents((prev) => [evt, ...prev].slice(0, 40));
       if (evt.eventType === 'TRANSCRIPT_UPDATE' && evt.payload && typeof evt.payload === 'object') {
         const p = evt.payload as { questionId?: string; transcript?: string };
         if (typeof p.transcript === 'string' && p.transcript.trim()) {
@@ -258,7 +255,11 @@ export const LiveExamPage: React.FC = () => {
 
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
-        await videoRef.current.play().catch(() => undefined);
+        try {
+          await Promise.resolve(videoRef.current.play()).catch(() => undefined);
+        } catch {
+          // Ignore non-Promise media element play stubs (e.g. test DOM)
+        }
       }
       setCamPerm('granted');
       setCamError(null);
@@ -321,11 +322,6 @@ export const LiveExamPage: React.FC = () => {
     });
   }, []);
 
-  const captureFrameBlob = useCallback(async (): Promise<Blob> => {
-    const { blob } = await captureFrameWithDims();
-    return blob;
-  }, [captureFrameWithDims]);
-
   const updateTelemetryFromResponse = useCallback(
     (res: ProctoringEventResponse, width: number, height: number, endToEndMs: number) => {
       const va = (res.visionAnalysis ?? {}) as VisionAnalysisPayload & {
@@ -357,41 +353,6 @@ export const LiveExamPage: React.FC = () => {
     []
   );
 
-  const proctorMut = useMutation({
-    mutationFn: async (typeOverride?: ProctoringEventType) => {
-      const evtType = typeOverride ?? proctorType;
-      const t0 = performance.now();
-      const { blob, width, height } = await captureFrameWithDims();
-      const res = await analyzeProctoringImage({
-        sessionId,
-        eventType: evtType,
-        image: blob,
-        filename: `frame-${Date.now()}.jpg`,
-        referenceImage: evtType === 'IDENTITY_VERIFIED' ? refImageBlob ?? undefined : undefined,
-        severity: evtType === 'MULTIPLE_FACE' || evtType === 'UNAUTHORIZED_OBJECT' ? 'WARNING' : 'INFO',
-        description: `Manual camera check (${evtType})`,
-        persistNormal: true,
-        recordIncident: true,
-      });
-      return { res, width, height, endToEndMs: performance.now() - t0 };
-    },
-    onSuccess: ({ res, width, height, endToEndMs }) => {
-      updateTelemetryFromResponse(res, width, height, endToEndMs);
-      queryClient.invalidateQueries({ queryKey: ['proctoring', sessionId] });
-      if (res.eventType === 'IDENTITY_VERIFIED') {
-        setIdentityVerified(true);
-      }
-      pushToast({
-        title: `Vision check: ${res.eventType}`,
-        description: `${res.description} · ${res.routingPath || 'local'}`,
-        variant: res.severity === 'CRITICAL' ? 'error' : res.severity === 'WARNING' ? 'error' : 'info',
-      });
-    },
-    onError: (err) => {
-      pushToast({ title: 'Proctoring check failed', description: extractErrorMessage(err).message, variant: 'error' });
-    },
-  });
-
   const identityMut = useMutation({
     mutationFn: async () => {
       const t0 = performance.now();
@@ -401,7 +362,6 @@ export const LiveExamPage: React.FC = () => {
         eventType: 'IDENTITY_VERIFIED',
         image: blob,
         filename: `identity-${Date.now()}.jpg`,
-        referenceImage: refImageBlob ?? undefined,
         severity: 'INFO',
         description: 'Pre-exam local identity verification',
         persistNormal: true,
@@ -421,11 +381,15 @@ export const LiveExamPage: React.FC = () => {
         confidence: va.confidence,
         method: va.method,
         reason: va.reason,
-        message: res.description,
+        message: ok
+          ? 'Identity matched against your registered enrollment photograph.'
+          : va.reason === 'NO_REFERENCE_IMAGE'
+            ? 'No enrollment photograph registered for your account. Contact Management to upload your photo.'
+            : 'Face did not match your registered enrollment photograph. Please retry under good lighting.',
       });
       pushToast({
         title: ok ? 'Identity verified locally' : 'Identity verification failed',
-        description: res.description,
+        description: ok ? 'Device and identity checks complete.' : 'Please align your face and retry.',
         variant: ok ? 'success' : 'error',
       });
     },
@@ -587,12 +551,13 @@ export const LiveExamPage: React.FC = () => {
   };
 
   useEffect(() => {
-    if (!autoProctor || camPerm !== 'granted' || sessionQuery.data?.status !== 'ACTIVE') return;
+    const proctoringOn = sessionQuery.data?.proctoringRequired !== false;
+    if (!proctoringOn || !identityVerified || camPerm !== 'granted' || sessionQuery.data?.status !== 'ACTIVE') return;
     const id = window.setInterval(() => {
       void runContinuousTickRef.current?.();
     }, 1500);
     return () => window.clearInterval(id);
-  }, [autoProctor, camPerm, sessionQuery.data?.status]);
+  }, [sessionQuery.data?.proctoringRequired, identityVerified, camPerm, sessionQuery.data?.status]);
 
   // Broadcast live camera/mic status and question progress to Management Monitoring Console
   useEffect(() => {
@@ -803,8 +768,8 @@ export const LiveExamPage: React.FC = () => {
       setTextAnswer('');
       queryClient.invalidateQueries({ queryKey: ['answers', sessionId] });
       pushToast({
-        title: 'Answer evaluated & persisted',
-        description: `Semantic score: ${res.semanticScore?.toFixed(1) ?? 'N/A'} (${res.evaluationRoutingPath || 'Routed'})`,
+        title: 'Answer submitted',
+        description: 'Your response has been saved. Final score and feedback will be shown after you finish the Viva.',
         variant: 'success',
       });
     },
@@ -875,7 +840,10 @@ export const LiveExamPage: React.FC = () => {
   const followUpLimitReached = followUpCount >= maxFollowUps;
   const timeLimitMs = session.timeLimitMinutes ? session.timeLimitMinutes * 60 * 1000 : null;
   const remainingMs = timeLimitMs != null ? Math.max(0, timeLimitMs - elapsedMs) : null;
-  const canStartViva = !proctoringRequired || (camPerm === 'granted' && identityVerified);
+  const checksComplete = camPerm === 'granted' && micPerm === 'granted' && (!proctoringRequired || identityVerified);
+  const canStartViva = checksComplete;
+  const needsVerificationGate = session.status !== 'COMPLETED' && (session.status === 'CREATED' || !checksComplete);
+  const canAnswerQuestions = isActive && checksComplete;
 
   const activeQuestionResult =
     (lastResult && lastResult.questionId === currentQ?.questionId ? lastResult : null) ??
@@ -912,7 +880,7 @@ export const LiveExamPage: React.FC = () => {
               type="button"
               disabled={!canStartViva || startSessionMut.isPending}
               onClick={() => startSessionMut.mutate()}
-              title={!canStartViva ? 'Complete camera check and local identity verification below before starting' : undefined}
+              title={!canStartViva ? 'Complete camera, microphone, and local identity verification below before starting' : undefined}
               className="rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 px-3.5 py-1.5 text-xs font-medium text-white"
             >
               {startSessionMut.isPending ? 'Starting...' : 'Start Viva'}
@@ -944,17 +912,17 @@ export const LiveExamPage: React.FC = () => {
       )}
 
       {/* Pre-Exam Onboarding: Instructions, Device Checks, and Local Identity Verification */}
-      {session.status === 'CREATED' && (
+      {needsVerificationGate && (
         <Panel className="p-4 border-cyan-500/30 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-ink">Pre-Exam Instructions & Device Verification</h2>
               <p className="text-xs text-muted">
-                All webcam detection, identity matching, Faster-Whisper STT, evaluation, and Ollama follow-ups run 100% locally. Zero student media leaves the lab.
+                Complete Camera, Microphone, and Identity Verification for this session before answering questions.
               </p>
             </div>
-            <Badge variant={identityVerified ? 'emerald' : 'amber'}>
-              {identityVerified ? 'Ready to Start' : 'Verification Required'}
+            <Badge variant={checksComplete ? 'emerald' : 'amber'}>
+              {checksComplete ? 'Ready' : 'Verification Required'}
             </Badge>
           </div>
 
@@ -1150,7 +1118,7 @@ export const LiveExamPage: React.FC = () => {
                   {!recording ? (
                     <button
                       type="button"
-                      disabled={!isActive}
+                      disabled={!canAnswerQuestions}
                       onClick={startRecording}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-45 px-4 py-2 text-xs font-medium text-white"
                     >
@@ -1207,18 +1175,22 @@ export const LiveExamPage: React.FC = () => {
             ) : (
               <textarea
                 rows={4}
-                disabled={!isActive}
+                disabled={!canAnswerQuestions}
                 value={textAnswer}
                 onChange={(e) => setTextAnswer(e.target.value)}
-                placeholder="Type candidate viva response..."
-                className="w-full rounded-xl border border-border bg-elevated p-3 text-xs text-ink placeholder:text-muted focus:outline-none focus:border-violet-500"
+                placeholder={
+                  canAnswerQuestions
+                    ? 'Type candidate viva response...'
+                    : 'Complete Camera, Microphone, and Identity Verification above to unlock answering...'
+                }
+                className="w-full rounded-xl border border-border bg-elevated p-3 text-xs text-ink placeholder:text-muted focus:outline-none focus:border-violet-500 disabled:opacity-60"
               />
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <button
                 type="button"
-                disabled={!isActive || followupMut.isPending || !currentQ || followUpLimitReached}
+                disabled={!canAnswerQuestions || followupMut.isPending || !currentQ || followUpLimitReached}
                 onClick={() => followupMut.mutate()}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-elevated hover:bg-subtle disabled:opacity-45 px-3 py-2 text-xs font-medium text-ink"
               >
@@ -1232,14 +1204,14 @@ export const LiveExamPage: React.FC = () => {
 
               <button
                 type="button"
-                disabled={!isActive || submitAnswerMut.isPending || recording || !currentQ}
+                disabled={!canAnswerQuestions || submitAnswerMut.isPending || recording || !currentQ}
                 onClick={() => submitAnswerMut.mutate()}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-45 px-4 py-2 text-xs font-medium text-white"
               >
                 {submitAnswerMut.isPending ? (
                   <>
                     <UploadCloud className="w-3.5 h-3.5 animate-bounce" />
-                    Routing & Evaluating...
+                    Submitting...
                   </>
                 ) : (
                   <>
@@ -1251,38 +1223,30 @@ export const LiveExamPage: React.FC = () => {
             </div>
           </Panel>
 
-          {/* Active Question Evaluation Feedback */}
+          {/* Submitted Confirmation Only (No Scores / Semantic Analysis Revealed During Exam) */}
           {activeQuestionResult && (
-            <Panel className="p-4 border-violet-500/30 space-y-2.5">
+            <Panel className="p-4 border-emerald-500/30 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-ink">Evaluation Output ({currentQ?.questionId})</span>
-                <div className="flex items-center gap-2">
-                  <Badge variant="emerald">Score: {activeQuestionResult.semanticScore?.toFixed(1) ?? '—'}</Badge>
-                  <PathBadge path={activeQuestionResult.evaluationRoutingPath} />
-                </div>
+                <span className="text-xs font-semibold text-ink">Answer Submitted ({currentQ?.questionId})</span>
+                <Badge variant="emerald">Saved</Badge>
               </div>
               <p className="text-xs text-ink">
-                <span className="text-muted">Transcript:</span> {activeQuestionResult.transcript}
+                <span className="text-muted">Recorded Transcript:</span> {activeQuestionResult.transcript}
               </p>
-              {activeQuestionResult.feedback && <p className="text-[11px] text-muted">{activeQuestionResult.feedback}</p>}
-              {activeQuestionResult.communicationMetrics && (
-                <div className="flex flex-wrap gap-3 pt-1 text-[11px] font-mono text-cyan-300">
-                  <span>{activeQuestionResult.communicationMetrics.wordCount ?? 0} words</span>
-                  <span>{activeQuestionResult.communicationMetrics.wordsPerMinute ?? 0} WPM</span>
-                  <span>{activeQuestionResult.communicationMetrics.fillerWordCount ?? 0} fillers</span>
-                </div>
-              )}
+              <p className="text-[11px] text-muted">
+                Scores and detailed AI evaluation will be available in Results once you click Finish Viva.
+              </p>
             </Panel>
           )}
         </div>
 
-        {/* RIGHT PANEL: Camera + Live Vision Bounding Boxes + Proctoring */}
+        {/* RIGHT PANEL: Clean Candidate Camera Feed */}
         <div className="lg:col-span-5 space-y-4">
           <Panel className="p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-ink flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-cyan-300" />
-                Candidate Camera & Vision AI
+                Candidate Camera & Local Proctoring
               </span>
               <Badge variant={wsStatus === 'CONNECTED' ? 'emerald' : 'amber'}>
                 <Wifi className="w-3 h-3" />
@@ -1298,7 +1262,7 @@ export const LiveExamPage: React.FC = () => {
                 muted
                 className={cn('w-full h-full object-cover', camPerm !== 'granted' && 'hidden')}
               />
-              {/* Live Bounding Box Overlay */}
+              {/* Subtle Live Face / Alert Overlay */}
               {camPerm === 'granted' && visionTelemetry && visionTelemetry.detections.length > 0 && (
                 <svg
                   className="absolute inset-0 w-full h-full pointer-events-none"
@@ -1310,149 +1274,53 @@ export const LiveExamPage: React.FC = () => {
                     const isAlert = det.label !== 'face' && det.label !== 'person';
                     const color = isAlert ? '#fb7185' : '#22d3ee';
                     return (
-                      <g key={`${det.label}-${idx}`}>
-                        <rect
-                          x={x}
-                          y={y}
-                          width={w}
-                          height={h}
-                          fill="none"
-                          stroke={color}
-                          strokeWidth="2.5"
-                          rx="4"
-                        />
-                        <text
-                          x={x + 4}
-                          y={Math.max(14, y - 4)}
-                          fill={color}
-                          fontSize="13"
-                          fontWeight="bold"
-                        >
-                          {det.label} {(det.confidence * 100).toFixed(0)}%
-                        </text>
-                      </g>
+                      <rect
+                        key={`${det.label}-${idx}`}
+                        x={x}
+                        y={y}
+                        width={w}
+                        height={h}
+                        fill="none"
+                        stroke={color}
+                        strokeWidth="2.5"
+                        rx="4"
+                      />
                     );
                   })}
                 </svg>
               )}
 
               {camPerm !== 'granted' && (
-                <div className="text-center p-4 space-y-2.5">
+                <div className="text-center p-4 space-y-2">
                   {camPerm === 'denied' ? (
                     <VideoOff className="w-6 h-6 text-rose-400 mx-auto" />
                   ) : (
                     <Camera className="w-6 h-6 text-muted mx-auto" />
                   )}
                   <p className="text-xs text-muted max-w-xs">
-                    {camError || 'Real browser webcam feed required for vision proctoring checks.'}
+                    {camError || 'Complete Step 1 (Enable Camera) above to activate webcam proctoring.'}
                   </p>
-                  <button
-                    type="button"
-                    onClick={enableCamera}
-                    className="rounded-lg bg-elevated border border-border hover:bg-subtle px-3 py-1.5 text-xs font-medium text-ink"
-                  >
-                    Enable Camera
-                  </button>
                 </div>
               )}
             </div>
 
-            {/* Live Vision Telemetry Strip */}
-            {visionTelemetry && (
-              <div className="rounded-lg border border-border bg-elevated/70 px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2">
-                <span className="text-ink font-medium">
-                  Faces: <strong>{visionTelemetry.faceCount}</strong> · Status: <strong>{visionTelemetry.status}</strong>
-                  {visionTelemetry.detectedObjects.length > 0 && ` · Objects: ${visionTelemetry.detectedObjects.join(', ')}`}
-                </span>
-                <span className="font-mono text-muted">
-                  {visionTelemetry.endToEndMs != null ? `${visionTelemetry.endToEndMs}ms e2e` : ''}
-                  {visionTelemetry.processingTimeMs != null ? ` (${visionTelemetry.processingTimeMs}ms CV)` : ''}
-                </span>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <select
-                value={proctorType}
-                onChange={(e) => setProctorType(e.target.value as ProctoringEventType)}
-                className="rounded-lg border border-border bg-elevated px-2.5 py-1.5 text-xs text-ink"
-              >
-                <option value="FACE_ABSENT">FACE_DETECTION</option>
-                <option value="MULTIPLE_FACE">MULTIPLE_FACE_DETECTION</option>
-                <option value="UNAUTHORIZED_OBJECT">OBJECT_DETECTION</option>
-                <option value="IDENTITY_VERIFIED">IDENTITY_VERIFICATION</option>
-              </select>
-
-              <button
-                type="button"
-                disabled={camPerm !== 'granted' || !isActive || proctorMut.isPending}
-                onClick={() => proctorMut.mutate(undefined)}
-                className="rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-45 px-3 py-1.5 text-xs font-medium text-white"
-              >
-                {proctorMut.isPending ? 'Analyzing...' : 'Capture & Analyze Frame'}
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1">
-              <button
-                type="button"
-                disabled={camPerm !== 'granted'}
-                onClick={async () => {
-                  try {
-                    const b = await captureFrameBlob();
-                    setRefImageBlob(b);
-                    pushToast({ title: 'Reference face captured', description: 'Ready for local identity verification checks', variant: 'info' });
-                  } catch (e) {
-                    pushToast({ title: 'Capture failed', description: (e as Error).message, variant: 'error' });
-                  }
-                }}
-                className="text-cyan-300 hover:underline disabled:opacity-40"
-              >
-                {refImageBlob ? 'Session override reference captured ✓' : 'Use enrollment photo (or capture override)'}
-              </button>
-
-              <label className="inline-flex items-center gap-1.5 text-muted cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={autoProctor}
-                  onChange={(e) => setAutoProctor(e.target.checked)}
-                  className="rounded border-border"
-                />
-                Continuous Monitor (1.5s)
-              </label>
-            </div>
-          </Panel>
-
-          {/* Recent Proctoring & Session WS Events */}
-          <Panel className="p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-ink">Recent Proctoring & AI Events</span>
-              <span className="text-[11px] text-muted">{(proctoringQuery.data ?? []).length} saved</span>
-            </div>
-
-            <div className="max-h-56 overflow-y-auto divide-y divide-border text-xs">
-              {(proctoringQuery.data ?? []).length === 0 && liveEvents.length === 0 ? (
-                <p className="text-muted py-4 text-center">No proctoring events reported yet.</p>
-              ) : (
-                (proctoringQuery.data ?? []).slice(-6).reverse().map((ev, idx) => (
-                  <div key={ev.eventId ?? `evt-${idx}`} className="py-2 flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        {ev.severity !== 'INFO' && <AlertTriangle className="w-3 h-3 text-amber-400" />}
-                        <span className="font-medium text-ink">{ev.eventType}</span>
-                        <SeverityBadge severity={ev.severity} />
-                      </div>
-                      <p className="text-[11px] text-muted truncate">{ev.description}</p>
-                    </div>
-                    <span className="font-mono text-[10px] text-muted shrink-0">{formatTimestamp(ev.timestamp)}</span>
-                  </div>
-                ))
-              )}
+            <div className="rounded-lg border border-border bg-elevated/60 px-3 py-2 text-[11px] flex items-center justify-between gap-2">
+              <span className="text-muted">
+                {!proctoringRequired
+                  ? 'Proctoring not required for this session'
+                  : camPerm === 'granted' && identityVerified
+                    ? 'Automated local proctoring active'
+                    : 'Complete Camera, Mic & Identity verification to begin'}
+              </span>
+              <Badge variant={camPerm === 'granted' && (!proctoringRequired || identityVerified) ? 'emerald' : 'amber'}>
+                {camPerm === 'granted' && (!proctoringRequired || identityVerified) ? 'Protected' : 'Pending'}
+              </Badge>
             </div>
 
             {(answersQuery.data ?? []).length > 0 && (
               <p className="text-[11px] text-muted pt-1 border-t border-border">
-                Total answers persisted this session: <strong className="text-ink">{answersQuery.data?.length}</strong>
+                Answers saved in this session: <strong className="text-ink">{answersQuery.data?.length}</strong> of{' '}
+                <strong className="text-ink">{questions.length}</strong>
               </p>
             )}
           </Panel>

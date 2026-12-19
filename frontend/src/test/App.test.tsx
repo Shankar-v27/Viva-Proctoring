@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MotionConfig } from 'framer-motion';
@@ -219,7 +219,7 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
     expect(screen.getByText('ROUTING_DECISION')).toBeInTheDocument();
   });
 
-  it('handles camera permission denial and submits real text answer cleanly in LiveExamPage', async () => {
+  it('handles camera permission denial, requires per-session verification, and hides scores during active exam', async () => {
     vi.spyOn(endpoints, 'getSession').mockResolvedValue({
       sessionId: 'SES-LIVE-1',
       studentId: 'STU-1',
@@ -228,6 +228,7 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
       startedAt: new Date().toISOString(),
       endedAt: null,
       createdAt: new Date().toISOString(),
+      proctoringRequired: true,
       questions: [
         {
           questionId: 'Q-1',
@@ -240,7 +241,7 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
       ],
     });
     vi.spyOn(endpoints, 'getSessionAnswers').mockResolvedValue([]);
-    vi.spyOn(endpoints, 'getSessionProctoringEvents').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'sendLiveProctoringTelemetry').mockResolvedValue({});
     const submitSpy = vi.spyOn(endpoints, 'submitTextAnswer').mockResolvedValue({
       answerId: 'ANS-1',
       questionId: 'Q-1',
@@ -252,10 +253,11 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
       evaluationRoutingPath: 'HIGHER_CAPABILITY_LOCAL',
     });
 
+    const getUserMediaMock = vi.fn().mockRejectedValueOnce(new Error('Permission denied by browser'));
     Object.defineProperty(navigator, 'mediaDevices', {
       configurable: true,
       value: {
-        getUserMedia: vi.fn().mockRejectedValue(new Error('Permission denied by browser')),
+        getUserMedia: getUserMediaMock,
       },
     });
 
@@ -268,11 +270,79 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
 
     await waitFor(() => {
       expect(screen.getByText('What is thrashing in virtual memory?')).toBeInTheDocument();
+      expect(screen.getByText('Pre-Exam Instructions & Device Verification')).toBeInTheDocument();
     });
 
+    // Camera denial is shown clearly and Submit remains locked before device + identity verification
     fireEvent.click(screen.getByText('Enable Camera'));
     await waitFor(() => {
-      expect(screen.getByText('Permission denied by browser')).toBeInTheDocument();
+      expect(screen.getAllByText('Permission denied by browser').length).toBeGreaterThanOrEqual(1);
+    });
+    expect(screen.getByText('Submit Answer')).toBeDisabled();
+
+    // Grant mic & camera checks on retry (mock non-proctored second session for clean text submission check)
+    getUserMediaMock.mockResolvedValue({
+      getVideoTracks: () => [],
+      getTracks: () => [{ stop: vi.fn() }],
+    });
+    fireEvent.click(screen.getByText('Enable Camera'));
+    await waitFor(() => {
+      expect(screen.getByText('Camera Ready ✓')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText('Test Microphone'));
+    await waitFor(() => {
+      expect(screen.getByText('Microphone Ready ✓')).toBeInTheDocument();
+    });
+
+    // Re-render a fresh non-proctored session where camera + mic checks unlock answering cleanly
+    cleanup();
+    submitSpy.mockResolvedValue({
+      answerId: 'ANS-2',
+      questionId: 'Q-2',
+      transcript: 'Excessive paging activity.',
+      durationMs: 2500,
+      submittedAt: new Date().toISOString(),
+      semanticScore: 84.5,
+      evaluation: 'CORRECT',
+      evaluationRoutingPath: 'HIGHER_CAPABILITY_LOCAL',
+    });
+    vi.spyOn(endpoints, 'getSession').mockResolvedValue({
+      sessionId: 'SES-LIVE-2',
+      studentId: 'STU-1',
+      topic: 'Operating Systems',
+      status: 'ACTIVE',
+      startedAt: new Date().toISOString(),
+      endedAt: null,
+      createdAt: new Date().toISOString(),
+      proctoringRequired: false,
+      questions: [
+        {
+          questionId: 'Q-2',
+          sessionId: 'SES-LIVE-2',
+          questionText: 'What is a mutex?',
+          orderNumber: 1,
+          questionType: 'THEORY',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+    renderWithProviders(
+      <Routes>
+        <Route path="/exam/:sessionId" element={<LiveExamPage />} />
+      </Routes>,
+      '/exam/SES-LIVE-2'
+    );
+    await waitFor(() => {
+      expect(screen.getByText('What is a mutex?')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText('Enable Camera'));
+    await waitFor(() => {
+      expect(screen.getByText('Camera Ready ✓')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText('Test Microphone'));
+    await waitFor(() => {
+      expect(screen.getByText('Protected')).toBeInTheDocument();
+      expect(screen.queryByText('Pre-Exam Instructions & Device Verification')).not.toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByText('Written Answer'));
@@ -282,10 +352,11 @@ describe('AI-ROUTE VIVA Frontend Suite', () => {
 
     await waitFor(() => {
       expect(submitSpy).toHaveBeenCalledWith(
-        'SES-LIVE-1',
-        expect.objectContaining({ questionId: 'Q-1', transcript: 'Excessive paging activity.' })
+        'SES-LIVE-2',
+        expect.objectContaining({ questionId: 'Q-2', transcript: 'Excessive paging activity.' })
       );
-      expect(screen.getAllByText(/Score: 84\.5/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText(/Answer Submitted \(Q-2\)/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Score: 84\.5/i)).not.toBeInTheDocument();
     });
   });
 
