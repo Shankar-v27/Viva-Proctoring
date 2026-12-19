@@ -136,6 +136,16 @@ export const ManagementShell: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth >= 1024) {
+        setMobileOpen(false);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   const currentTab = useMemo(() => {
     const params = new URLSearchParams(location.search);
     return (params.get('tab') || 'PIPELINE').toUpperCase();
@@ -176,14 +186,14 @@ export const ManagementShell: React.FC = () => {
     .join('');
 
   return (
-    <div className="min-h-screen flex bg-canvas text-ink">
-      {/* Desktop Sidebar */}
+    <div className="h-dvh w-full overflow-hidden flex bg-canvas text-ink print:h-auto print:overflow-visible">
+      {/* Desktop Fixed Sidebar */}
       <motion.aside
         animate={{ width: collapsed ? 68 : 248 }}
         transition={{ duration: 0.18, ease: 'easeOut' }}
-        className="hidden lg:flex flex-col shrink-0 border-r border-border bg-surface sticky top-0 h-screen z-30 no-print"
+        className="hidden lg:flex flex-col shrink-0 border-r border-border bg-surface h-full overflow-hidden z-30 no-print"
       >
-        <div className="h-[60px] flex items-center justify-between px-3.5 border-b border-border">
+        <div className="h-[60px] shrink-0 flex items-center justify-between px-3.5 border-b border-border">
           <Link to="/management/dashboard" className="flex items-center gap-2.5 min-w-0">
             <div className="h-8 w-8 rounded-md bg-brand text-white flex items-center justify-center shrink-0">
               <Cpu className="w-4 h-4" />
@@ -207,7 +217,7 @@ export const ManagementShell: React.FC = () => {
           )}
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5" aria-label="Main navigation">
+        <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 py-3 space-y-5" aria-label="Main navigation">
           {navGroups.map((group) => (
             <div key={group.heading} className="space-y-0.5">
               {!collapsed && (
@@ -253,7 +263,7 @@ export const ManagementShell: React.FC = () => {
           ))}
         </nav>
 
-        <div className="p-2.5 border-t border-border space-y-2">
+        <div className="shrink-0 p-2.5 border-t border-border space-y-2">
           {collapsed ? (
             <div className="flex flex-col items-center gap-2 py-1">
               <button
@@ -356,18 +366,18 @@ export const ManagementShell: React.FC = () => {
       </AnimatePresence>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-[60px] sticky top-0 z-20 border-b border-border bg-surface px-4 lg:px-6 flex items-center justify-between gap-3 no-print">
-          <div className="flex items-center gap-3 min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden print:h-auto print:overflow-visible">
+        <header className="h-[60px] w-full shrink-0 z-20 border-b border-border bg-surface px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3 no-print">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 rounded-md border border-border-strong bg-surface text-ink-secondary hover:bg-subtle"
+              className="lg:hidden shrink-0 p-2 rounded-md border border-border-strong bg-surface text-ink-secondary hover:bg-subtle"
               aria-label="Open navigation menu"
             >
               <Menu className="w-4 h-4" />
             </button>
-            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm min-w-0">
+            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm min-w-0 overflow-hidden">
               {breadcrumbs.map((bc, idx) => (
                 <React.Fragment key={bc.to}>
                   {idx > 0 && <ChevronRight className="w-3.5 h-3.5 text-disabled hidden sm:inline shrink-0" />}
@@ -387,7 +397,15 @@ export const ManagementShell: React.FC = () => {
             </nav>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="md:hidden h-8 w-8 flex items-center justify-center rounded-md border border-border bg-surface text-ink-secondary hover:bg-subtle hover:text-ink transition-colors"
+              aria-label="Quick search"
+            >
+              <Search className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
@@ -400,7 +418,7 @@ export const ManagementShell: React.FC = () => {
               </kbd>
             </button>
 
-            <Link to="/management/routing" className="hidden xl:flex items-center gap-1.5" title="Open AI Infrastructure Console">
+            <Link to="/management/routing" className="hidden md:flex items-center gap-1.5 shrink-0" title="Open AI Infrastructure Console">
               <Badge variant={health.springBootUp ? 'success' : 'critical'}>
                 <StatusDot state={health.springBootUp ? 'online' : 'offline'} pulse={health.springBootUp} />
                 API
@@ -480,7 +498,7 @@ export const ManagementShell: React.FC = () => {
               <span className="h-5 w-5 rounded bg-brand-soft text-brand font-semibold text-[10px] flex items-center justify-center shrink-0">
                 {userInitials}
               </span>
-              <span className="hidden md:inline font-medium text-ink max-w-[120px] truncate">
+              <span className="hidden lg:inline font-medium text-ink max-w-[120px] truncate">
                 {user?.fullName || user?.username}
               </span>
               <Badge variant={user?.role === 'ADMIN' ? 'brand' : 'neutral'} className="hidden sm:inline-flex">
@@ -499,8 +517,10 @@ export const ManagementShell: React.FC = () => {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto min-w-0">
-          <Outlet />
+        <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-3 sm:p-5 lg:p-6 print:overflow-visible print:h-auto">
+          <div className="max-w-[1440px] w-full mx-auto min-w-0">
+            <Outlet />
+          </div>
         </main>
       </div>
 

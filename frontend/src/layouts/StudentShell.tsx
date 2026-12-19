@@ -19,9 +19,9 @@ export const StudentShell: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-canvas text-ink">
-      <header className="h-[60px] sticky top-0 z-20 border-b border-border bg-surface px-4 lg:px-6 flex items-center justify-between gap-3 no-print">
-        <div className="flex items-center gap-6 min-w-0">
+    <div className="h-dvh w-full overflow-hidden flex flex-col bg-canvas text-ink print:h-auto print:overflow-visible">
+      <header className="h-[60px] w-full shrink-0 z-20 border-b border-border bg-surface px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3 no-print">
+        <div className="flex items-center gap-3 sm:gap-6 min-w-0">
           <div className="flex items-center gap-2.5 shrink-0">
             <div className="h-8 w-8 rounded-md bg-brand text-white flex items-center justify-center">
               <GraduationCap className="w-4 h-4" />
@@ -93,8 +93,10 @@ export const StudentShell: React.FC = () => {
         </div>
       </header>
 
-      <main className={cn('flex-1 p-4 sm:p-6 max-w-6xl w-full mx-auto min-w-0', !isExamActive && 'pb-20 md:pb-6')}>
-        <Outlet />
+      <main className={cn('flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-3 sm:p-5 lg:p-6 print:overflow-visible print:h-auto', !isExamActive && 'pb-20 md:pb-6')}>
+        <div className="max-w-6xl w-full mx-auto min-w-0">
+          <Outlet />
+        </div>
       </main>
 
       {/* Mobile bottom navigation for Student Portal (hidden during active exam) */}
