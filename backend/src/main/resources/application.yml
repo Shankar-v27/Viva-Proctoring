@@ -4,6 +4,8 @@ server:
 spring:
   application:
     name: viva-control-plane
+  config:
+    import: "optional:file:.env[.properties],optional:file:../.env[.properties]"
   servlet:
     multipart:
       max-file-size: 25MB
@@ -62,7 +64,7 @@ app:
     gemini-api-key: ${GEMINI_API_KEY:}
     gemini-model: ${GEMINI_MODEL:gemini-2.0-flash}
     groq-api-key: ${GROQ_API_KEY:}
-    groq-model: ${GROQ_MODEL:llama-3.1-8b-instant}
+    groq-model: ${GROQ_MODEL:openai/gpt-oss-20b}
   evidence:
     storage-path: ${EVIDENCE_STORAGE_PATH:./data/evidence}
 

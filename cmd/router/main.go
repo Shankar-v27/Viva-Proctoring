@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -42,7 +43,8 @@ func main() {
 
 	fmt.Print(banner)
 
-	// 2. Load Configuration
+	// 2. Load optional local .env (without overriding explicit OS env vars) and configuration
+	loadDotEnv(".env", "../.env")
 	cfgPath := os.Getenv("CONFIG_PATH")
 	cfg := config.LoadConfig(cfgPath)
 
@@ -118,4 +120,29 @@ func main() {
 	}
 
 	slog.Info("Service stopped cleanly")
+}
+
+func loadDotEnv(paths ...string) {
+	for _, p := range paths {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		for _, rawLine := range strings.Split(string(data), "\n") {
+			line := strings.TrimSpace(rawLine)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			idx := strings.IndexByte(line, '=')
+			if idx <= 0 {
+				continue
+			}
+			key := strings.TrimSpace(line[:idx])
+			val := strings.TrimSpace(line[idx+1:])
+			val = strings.Trim(val, `"'`)
+			if key != "" && os.Getenv(key) == "" {
+				_ = os.Setenv(key, val)
+			}
+		}
+	}
 }

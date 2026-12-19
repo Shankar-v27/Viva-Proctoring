@@ -29,5 +29,8 @@ app:
     read-timeout-ms: 5000
   python-ai:
     stub-enabled: true
+  cloud-llm:
+    gemini-api-key: ""
+    groq-api-key: ""
   evidence:
     storage-path: ./target/test-evidence

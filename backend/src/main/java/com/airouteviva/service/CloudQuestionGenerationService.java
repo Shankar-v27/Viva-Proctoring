@@ -48,7 +48,7 @@ public class CloudQuestionGenerationService {
             @Value("${app.cloud-llm.gemini-api-key:}") String geminiApiKey,
             @Value("${app.cloud-llm.gemini-model:gemini-2.0-flash}") String geminiModel,
             @Value("${app.cloud-llm.groq-api-key:}") String groqApiKey,
-            @Value("${app.cloud-llm.groq-model:llama-3.1-8b-instant}") String groqModel
+            @Value("${app.cloud-llm.groq-model:openai/gpt-oss-20b}") String groqModel
     ) {
         this.objectMapper = objectMapper;
         SimpleClientHttpRequestFactory rf = new SimpleClientHttpRequestFactory();
@@ -59,7 +59,7 @@ public class CloudQuestionGenerationService {
         this.geminiApiKey = geminiApiKey != null ? geminiApiKey.trim() : "";
         this.geminiModel = geminiModel != null && !geminiModel.isBlank() ? geminiModel.trim() : "gemini-2.0-flash";
         this.groqApiKey = groqApiKey != null ? groqApiKey.trim() : "";
-        this.groqModel = groqModel != null && !groqModel.isBlank() ? groqModel.trim() : "llama-3.1-8b-instant";
+        this.groqModel = groqModel != null && !groqModel.isBlank() ? groqModel.trim() : "openai/gpt-oss-20b";
     }
 
     public CloudAvailability getAvailability() {

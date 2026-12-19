@@ -190,7 +190,7 @@ public class QuestionBankService {
                 ? req.getQuestionFormat().trim().toUpperCase(Locale.ROOT)
                 : "CONCEPTUAL");
         item.setQuestionText(req.getQuestionText().trim());
-        item.setExpectedAnswer(req.getExpectedAnswer().trim());
+        item.setExpectedAnswer(strOrNull(req.getExpectedAnswer()));
         item.setMaxMarks(req.getMaxMarks() != null ? req.getMaxMarks() : 10.0);
         item.setEvaluationRubric(strOrNull(req.getEvaluationRubric()));
         item.setStatus(QuestionStatus.DRAFT);
@@ -217,7 +217,7 @@ public class QuestionBankService {
             item.setQuestionFormat(req.getQuestionFormat().trim().toUpperCase(Locale.ROOT));
         }
         item.setQuestionText(req.getQuestionText().trim());
-        item.setExpectedAnswer(req.getExpectedAnswer().trim());
+        item.setExpectedAnswer(strOrNull(req.getExpectedAnswer()));
         if (req.getMaxMarks() != null) {
             item.setMaxMarks(req.getMaxMarks());
         }
@@ -466,9 +466,7 @@ public class QuestionBankService {
             }
             existingNorm.add(key);
 
-            String expectedAns = (pq.answerText() != null && !pq.answerText().isBlank())
-                    ? pq.answerText()
-                    : "Core technical definition, working principle, and practical viva example for: " + truncate(pq.questionText(), 300);
+            String expectedAns = strOrNull(pq.answerText());
 
             QuestionBankItem entity = new QuestionBankItem();
             entity.setQuestionId("QB-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
@@ -477,7 +475,7 @@ public class QuestionBankService {
             entity.setDifficulty(difficulty);
             entity.setQuestionFormat(format);
             entity.setQuestionText(truncate(pq.questionText(), 2048));
-            entity.setExpectedAnswer(truncate(expectedAns, 4096));
+            entity.setExpectedAnswer(expectedAns != null ? truncate(expectedAns, 4096) : null);
             entity.setMaxMarks(marks);
             entity.setEvaluationRubric(rubric != null ? truncate(rubric, 2048) : null);
             entity.setStatus(autoApprove ? QuestionStatus.APPROVED : QuestionStatus.DRAFT);
@@ -600,14 +598,38 @@ public class QuestionBankService {
             }
         }
 
-        // Fallback for unnumbered PDFs containing bullet or plain '?' questions
+        // Fallback for unnumbered PDFs containing bullet or plain '?' questions (including 2-line wrapped questions)
         if (out.isEmpty()) {
-            for (String rawLine : lines) {
-                String line = rawLine.replaceFirst("^[•\\-*]+\\s*", "").trim();
-                if (line.endsWith("?") && line.length() >= 12 && !PAGE_NOISE_PATTERN.matcher(line).matches()) {
-                    out.add(new ParsedPdfQuestion(cleanParsedLine(line), null));
-                    if (out.size() >= maxImport) break;
+            String prevLine = null;
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i].replaceFirst("^[•\\-*]+\\s*", "").trim();
+                if (line.isEmpty() || PAGE_NOISE_PATTERN.matcher(line).matches()) {
+                    prevLine = null;
+                    continue;
                 }
+                if (line.endsWith("?") && !PAGE_NOISE_PATTERN.matcher(line).matches()) {
+                    String candidate = line;
+                    if (prevLine != null && prevLine.length() >= 8 && prevLine.length() <= 140
+                            && !prevLine.endsWith("?") && !prevLine.endsWith(".")
+                            && !ANSWER_PREFIX_PATTERN.matcher(prevLine).matches()) {
+                        candidate = prevLine + " " + line;
+                    }
+                    if (candidate.length() >= 12) {
+                        String ans = null;
+                        if (i + 1 < lines.length) {
+                            Matcher am = ANSWER_PREFIX_PATTERN.matcher(lines[i + 1].trim());
+                            if (am.matches()) {
+                                ans = cleanParsedLine(am.group(1));
+                                i++;
+                            }
+                        }
+                        out.add(new ParsedPdfQuestion(cleanParsedLine(candidate), ans));
+                        prevLine = null;
+                        if (out.size() >= maxImport) break;
+                        continue;
+                    }
+                }
+                prevLine = line;
             }
         }
 
@@ -655,8 +677,11 @@ public class QuestionBankService {
             }
             StringBuilder sb = new StringBuilder();
             for (QuestionBankItem q : items) {
-                sb.append("Q: ").append(q.getQuestionText()).append("\n")
-                        .append("A: ").append(q.getExpectedAnswer()).append("\n\n");
+                sb.append("Q: ").append(q.getQuestionText()).append("\n");
+                if (q.getExpectedAnswer() != null && !q.getExpectedAnswer().isBlank()) {
+                    sb.append("A: ").append(q.getExpectedAnswer()).append("\n");
+                }
+                sb.append("\n");
             }
             return sb.toString();
         }

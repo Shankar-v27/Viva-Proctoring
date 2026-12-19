@@ -196,4 +196,42 @@ class QuestionBankIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.questions[0].questionText").value("State the four Coffman conditions required for deadlock."));
     }
+
+    @Test
+    void manualAndPdfImportWorkWithoutMandatoryExpectedAnswer() throws Exception {
+        mockMvc.perform(post("/api/question-bank/questions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + teacherToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"subject\":\"OS\",\"topic\":\"Threads\",\"questionText\":\"What is a context switch?\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.questionText").value("What is a context switch?"))
+                .andExpect(jsonPath("$.expectedAnswer").doesNotExist());
+
+        when(pythonAIClient.extractPdf(anyString(), any(), anyString())).thenReturn(Map.of(
+                "status", "EXTRACTED",
+                "extractionMethod", "PYMUPDF",
+                "pageCount", 1,
+                "scannedPdf", false,
+                "extractedText", "1. What is virtual memory?\n2. Explain thrashing in paging systems."
+        ));
+
+        byte[] fakePdf = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF".getBytes(StandardCharsets.US_ASCII);
+        MockMultipartFile qPdf = new MockMultipartFile("file", "questions-only.pdf", "application/pdf", fakePdf);
+        MvcResult pdfRes = mockMvc.perform(multipart("/api/question-bank/pdfs")
+                        .file(qPdf)
+                        .param("subject", "Operating Systems")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + teacherToken))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String docId = objectMapper.readTree(pdfRes.getResponse().getContentAsString()).get("docId").asText();
+
+        mockMvc.perform(post("/api/question-bank/pdfs/" + docId + "/import")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + teacherToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"autoApprove\":true}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.importedCount").value(2))
+                .andExpect(jsonPath("$.questions[0].expectedAnswer").doesNotExist())
+                .andExpect(jsonPath("$.questions[0].status").value("APPROVED"));
+    }
 }

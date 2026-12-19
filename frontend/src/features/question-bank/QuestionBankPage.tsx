@@ -139,7 +139,7 @@ export const QuestionBankPage: React.FC = () => {
         difficulty,
         questionFormat,
         questionText: questionText.trim(),
-        expectedAnswer: expectedAnswer.trim(),
+        expectedAnswer: expectedAnswer.trim() || undefined,
         maxMarks,
         evaluationRubric: evaluationRubric.trim() || undefined,
       };
@@ -278,7 +278,7 @@ export const QuestionBankPage: React.FC = () => {
     setQuestionFormat(item.questionFormat);
     setMaxMarks(item.maxMarks);
     setQuestionText(item.questionText);
-    setExpectedAnswer(item.expectedAnswer);
+    setExpectedAnswer(item.expectedAnswer ?? '');
     setEvaluationRubric(item.evaluationRubric || '');
     setTab('bank');
   };
@@ -444,11 +444,10 @@ export const QuestionBankPage: React.FC = () => {
                 className="w-full rounded-lg border border-border bg-elevated px-3 py-2 text-xs text-ink"
               />
               <textarea
-                required
                 rows={3}
                 value={expectedAnswer}
                 onChange={(e) => setExpectedAnswer(e.target.value)}
-                placeholder="Expected reference answer..."
+                placeholder="Expected reference answer (optional — if blank, AI evaluates from question context)..."
                 className="w-full rounded-lg border border-border bg-elevated px-3 py-2 text-xs text-ink"
               />
               <textarea
@@ -590,9 +589,15 @@ export const QuestionBankPage: React.FC = () => {
                       {item.sourceDocumentId ? ` (${item.sourceDocumentId})` : ''}
                     </p>
                     <p className="text-sm font-medium text-ink">{item.questionText}</p>
-                    <p className="text-muted">
-                      <span className="text-ink font-medium">Expected:</span> {item.expectedAnswer}
-                    </p>
+                    {item.expectedAnswer ? (
+                      <p className="text-muted">
+                        <span className="text-ink font-medium">Expected:</span> {item.expectedAnswer}
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-muted italic">
+                        No reference answer set — answer evaluation will use question context.
+                      </p>
+                    )}
                     {item.evaluationRubric && (
                       <p className="text-[11px] text-muted">
                         <span className="text-ink font-medium">Rubric:</span> {item.evaluationRubric}
@@ -969,7 +974,7 @@ export const QuestionBankPage: React.FC = () => {
                         </div>
                       </div>
                       <p className="font-medium text-ink">{q.questionText}</p>
-                      <p className="text-muted">Expected: {q.expectedAnswer}</p>
+                      {q.expectedAnswer && <p className="text-muted">Expected: {q.expectedAnswer}</p>}
                     </div>
                   ))}
                 </div>

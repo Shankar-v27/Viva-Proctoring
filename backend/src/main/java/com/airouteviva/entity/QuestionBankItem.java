@@ -37,7 +37,7 @@ public class QuestionBankItem {
     @Column(name = "question_text", nullable = false, length = 2048)
     private String questionText;
 
-    @Column(name = "expected_answer", nullable = false, length = 4096)
+    @Column(name = "expected_answer", length = 4096)
     private String expectedAnswer;
 
     @Column(name = "max_marks", nullable = false)

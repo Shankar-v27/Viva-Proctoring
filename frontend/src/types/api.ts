@@ -48,7 +48,7 @@ export interface QuestionBankItemResponse {
   difficulty: QuestionDifficulty;
   questionFormat: string;
   questionText: string;
-  expectedAnswer: string;
+  expectedAnswer?: string | null;
   maxMarks: number;
   evaluationRubric?: string | null;
   status: QuestionStatus;
@@ -67,7 +67,7 @@ export interface CreateQuestionBankItemRequest {
   difficulty: QuestionDifficulty;
   questionFormat: string;
   questionText: string;
-  expectedAnswer: string;
+  expectedAnswer?: string;
   maxMarks: number;
   evaluationRubric?: string;
   sourceDocumentId?: string;
