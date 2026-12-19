@@ -534,3 +534,17 @@ export async function enrichMissingReferenceAnswers(options?: {
   );
   return data;
 }
+
+export async function getAdaptiveProfiles(): Promise<import('@/types/api').AdaptiveProfilesSnapshot> {
+  const { data } = await apiClient.get<import('@/types/api').AdaptiveProfilesSnapshot>(
+    '/api/routing/adaptive/profiles'
+  );
+  return data;
+}
+
+export async function getAdmissionStatus(): Promise<import('@/types/api').AdmissionStatusSnapshot> {
+  const { data } = await apiClient.get<import('@/types/api').AdmissionStatusSnapshot>(
+    '/api/routing/admission/status'
+  );
+  return data;
+}

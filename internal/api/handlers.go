@@ -1,15 +1,20 @@
 package api
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"net/http"
 	"strconv"
 
+	"github.com/Vibinchandar2299/Viva-Proctoring/internal/adaptive"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/cache"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/config"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/resources"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/router"
+	"github.com/Vibinchandar2299/Viva-Proctoring/internal/scheduler"
 )
+
+const maxJSONBodyBytes = 2 << 20 // 2 MB body limit
 
 // Handler houses all HTTP endpoints for the Go Router service
 type Handler struct {
@@ -39,14 +44,17 @@ func (h *Handler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := map[string]interface{}{
-		"status":      "UP",
-		"service":     "go-router",
-		"mode":        "RULE_BASED_RESOURCE_AWARE",
-		"target":      "Indian College Lab (<=8GB RAM, CPU-friendly)",
-		"paths":       pathStatus,
-		"network":     h.engine.GetNetworkManager().GetStatus(),
-		"quotaRemaining": h.engine.GetQuotaManager().Summary()["quotaRemaining"],
-		"cacheEntries":   h.engine.GetCache().Len(),
+		"status":            "UP",
+		"service":           "go-router",
+		"mode":              "AIFEC_ADAPTIVE_FAIR_OFFLINE",
+		"target":            "Indian College Lab (<=8GB RAM, CPU-friendly)",
+		"strictOfflineMode": h.cfg.StrictOfflineMode,
+		"paths":             pathStatus,
+		"network":           h.engine.GetNetworkManager().GetStatus(),
+		"quotaRemaining":    h.engine.GetQuotaManager().Summary()["quotaRemaining"],
+		"cacheEntries":      h.engine.GetCache().Len(),
+		"adaptiveEnabled":   h.engine.GetProfiler() != nil,
+		"schedulerEnabled":  h.engine.GetScheduler() != nil,
 	}
 
 	writeJSON(w, http.StatusOK, resp)
@@ -70,6 +78,7 @@ func (h *Handler) HandleRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
 	var req router.RouteRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "Invalid JSON payload: "+err.Error(), http.StatusBadRequest)
@@ -173,7 +182,7 @@ func (h *Handler) HandleSimulate(w http.ResponseWriter, r *http.Request) {
 		h.engine.GetQuotaManager().Reset()
 
 	case "HIGH_RAM":
-		// Simulates 85% RAM pressure, 1020 MB free
+		// Simulates 85% RAM pressure, 1020 MB free (leave NetworkStatus empty so NetworkManager stays authoritative)
 		h.engine.GetResourceMonitor().SetSimulationOverride(&resources.ResourceState{
 			CPUUsage:       45.0,
 			RAMUsage:       85.0,
@@ -181,13 +190,10 @@ func (h *Handler) HandleSimulate(w http.ResponseWriter, r *http.Request) {
 			RAMAvailableMb: 1020,
 			GPUAvailable:   false,
 			GPUUsage:       0,
-			NetworkStatus:  config.NetworkGood,
-			LatencyMs:      25.0,
-			BandwidthKbps:  50000.0,
 		})
 
 	case "HIGH_CPU":
-		// Simulates 92% CPU pressure
+		// Simulates 92% CPU pressure (leave NetworkStatus empty so NetworkManager stays authoritative)
 		h.engine.GetResourceMonitor().SetSimulationOverride(&resources.ResourceState{
 			CPUUsage:       92.0,
 			RAMUsage:       55.0,
@@ -195,9 +201,6 @@ func (h *Handler) HandleSimulate(w http.ResponseWriter, r *http.Request) {
 			RAMAvailableMb: 3600,
 			GPUAvailable:   false,
 			GPUUsage:       0,
-			NetworkStatus:  config.NetworkGood,
-			LatencyMs:      25.0,
-			BandwidthKbps:  50000.0,
 		})
 
 	case "OFFLINE_NET":
@@ -327,11 +330,163 @@ func (h *Handler) HandleStoreCache(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// authorizeInternal verifies optional X-Internal-Token when INTERNAL_SERVICE_TOKEN is configured.
+func (h *Handler) authorizeInternal(w http.ResponseWriter, r *http.Request) bool {
+	if h.cfg == nil || h.cfg.InternalServiceToken == "" {
+		return true
+	}
+	provided := r.Header.Get("X-Internal-Token")
+	if subtle.ConstantTimeCompare([]byte(provided), []byte(h.cfg.InternalServiceToken)) != 1 {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{
+			"error": "Unauthorized internal service call",
+		})
+		return false
+	}
+	return true
+}
+
+// HandleExecutionFeedback records actual dispatcher execution outcomes (POST /execution-feedback)
+func (h *Handler) HandleExecutionFeedback(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !h.authorizeInternal(w, r) {
+		return
+	}
+	profiler := h.engine.GetProfiler()
+	if profiler == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": "Adaptive profiler is not initialized",
+		})
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	var fb adaptive.ExecutionFeedback
+	if err := json.NewDecoder(r.Body).Decode(&fb); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"status": "REJECTED",
+			"error":  "Invalid execution feedback JSON: " + err.Error(),
+		})
+		return
+	}
+
+	resp, err := profiler.RecordFeedback(fb)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, resp)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// HandleAdaptiveProfiles returns learned performance profiles (GET /adaptive/profiles)
+func (h *Handler) HandleAdaptiveProfiles(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	profiler := h.engine.GetProfiler()
+	if profiler == nil {
+		writeJSON(w, http.StatusOK, adaptive.ProfilesSnapshot{Enabled: false, Profiles: []adaptive.PerformanceProfile{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, profiler.Snapshot())
+}
+
+// HandleAdmissionAcquire acquires a fair execution lease (POST /admission/acquire)
+func (h *Handler) HandleAdmissionAcquire(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !h.authorizeInternal(w, r) {
+		return
+	}
+	sched := h.engine.GetScheduler()
+	if sched == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": "Fair scheduler is not initialized",
+		})
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	var req scheduler.AcquireRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"status": "REJECTED",
+			"error":  "Invalid admission acquire JSON: " + err.Error(),
+		})
+		return
+	}
+
+	resp := sched.Acquire(r.Context(), req)
+	status := http.StatusOK
+	switch resp.Status {
+	case "DEFERRED":
+		status = http.StatusTooManyRequests
+	case "EXPIRED":
+		status = http.StatusGatewayTimeout
+	case "REJECTED":
+		status = http.StatusServiceUnavailable
+	}
+	writeJSON(w, status, resp)
+}
+
+// HandleAdmissionRelease releases an active execution lease idempotently (POST /admission/release)
+func (h *Handler) HandleAdmissionRelease(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !h.authorizeInternal(w, r) {
+		return
+	}
+	sched := h.engine.GetScheduler()
+	if sched == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": "Fair scheduler is not initialized",
+		})
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	var req scheduler.ReleaseRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": "Invalid admission release JSON: " + err.Error(),
+		})
+		return
+	}
+
+	resp, err := sched.Release(req)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// HandleAdmissionStatus returns current fair scheduler status and memory reservations (GET /admission/status)
+func (h *Handler) HandleAdmissionStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	sched := h.engine.GetScheduler()
+	if sched == nil {
+		writeJSON(w, http.StatusOK, scheduler.StatusSnapshot{Enabled: false, Sessions: []scheduler.SessionMetrics{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, sched.Status())
+}
+
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Internal-Token")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(data)
 }

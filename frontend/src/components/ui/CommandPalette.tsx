@@ -19,7 +19,9 @@ const NAV_COMMANDS: CommandItem[] = [
   { label: 'Live Monitoring', hint: 'Real-time STOMP event stream & active sessions', to: '/management/monitoring', group: 'Navigation' },
   { label: 'Proctoring Console', hint: 'Upload/analyze snapshots & inspect evidence', to: '/management/proctoring', group: 'Navigation' },
   { label: 'AI Evaluation', hint: 'Semantic grading, STT transcripts, follow-ups', to: '/management/evaluation', group: 'Navigation' },
-  { label: 'AI Router', hint: 'Live routing pipeline, cache hits, local/cloud/fallback path stream', to: '/management/routing', group: 'Navigation' },
+  { label: 'AI Router', hint: 'Live routing pipeline, cache hits, local/offline path stream', to: '/management/routing', group: 'Navigation' },
+  { label: 'Adaptive Profiles', hint: 'EWMA latency, reliability & self-calibration profiles', to: '/management/routing?tab=ADAPTIVE', group: 'Navigation' },
+  { label: 'Fair Scheduler', hint: 'Admission leases, 8 GB RAM reservations & session fairness', to: '/management/routing?tab=SCHEDULER', group: 'Navigation' },
   { label: 'Consolidated Reports', hint: 'Academic & AI routing session reports + print', to: '/management/reports', group: 'Navigation' },
 ];
 
@@ -60,16 +62,16 @@ export const CommandPalette: React.FC<{
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-start justify-center pt-[14vh] px-4 no-print"
+          className="fixed inset-0 z-50 bg-ink/35 flex items-start justify-center pt-[14vh] px-4 no-print"
           onClick={onClose}
         >
           <motion.div
-            initial={{ opacity: 0, y: -10, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.98 }}
-            transition={{ duration: 0.15 }}
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.14 }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-2xl border border-border bg-surface shadow-2xl overflow-hidden"
+            className="w-full max-w-lg rounded-lg border border-border bg-surface shadow-dropdown overflow-hidden"
           >
             <div className="flex items-center gap-3 px-4 py-3 border-b border-border">
               <Search className="w-4 h-4 text-muted shrink-0" />
@@ -99,16 +101,16 @@ export const CommandPalette: React.FC<{
                     navigate(`/management/sessions/${encodeURIComponent(trimmedQuery)}`);
                     onClose();
                   }}
-                  className="w-full flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-left bg-violet-500/12 border border-violet-500/25 hover:bg-violet-500/20 transition-colors"
+                  className="w-full flex items-center justify-between gap-3 rounded-md px-3 py-2 text-left bg-brand-soft border border-brand-border hover:opacity-90 transition-opacity"
                 >
                   <div className="flex items-center gap-2.5">
-                    <Layers className="w-4 h-4 text-violet-300" />
+                    <Layers className="w-4 h-4 text-brand" />
                     <div>
                       <p className="text-xs font-medium text-ink">Lookup session {trimmedQuery}</p>
                       <p className="text-[11px] text-muted">Fetch from Spring Boot & add to tracked list</p>
                     </div>
                   </div>
-                  <ArrowRight className="w-3.5 h-3.5 text-violet-300" />
+                  <ArrowRight className="w-3.5 h-3.5 text-brand" />
                 </button>
               )}
 

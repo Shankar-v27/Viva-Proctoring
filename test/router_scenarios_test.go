@@ -459,7 +459,22 @@ func TestHardPrivacyPolicy_ProhibitsCloudForAllStudentAndProctoringWorkloads(t *
 }
 
 func TestQuestionGenerationRouting_CloudLocalQuotaAndOffline(t *testing.T) {
-	engine, resMon, netMgr, quotaMgr, _ := setupTestEngine(t)
+	// Legacy PS1 contract test with strict offline mode explicitly opted out to verify
+	// quota/offline/requestedPath policy checks. Strict-offline-by-default is verified in adaptive_profiler_test.go.
+	cfg := config.DefaultConfig()
+	cfg.MockExecution = true
+	cfg.StrictOfflineMode = false
+	cfg.CloudConfigured = true
+	lru := cache.NewLRUCache(100, 1*time.Hour)
+	quotaMgr := quota.NewQuotaManager(50, 0.05)
+	netMgr := network.NewNetworkManager()
+	reg := paths.NewPathRegistry(cfg)
+	resMon := resources.NewResourceMonitorWithNetwork(cfg, netMgr)
+	feas := feasibility.NewFilter(cfg, reg, lru, netMgr, quotaMgr)
+	sc := scoring.NewScorer(cfg)
+	coord := paths.NewExecutionCoordinator(cfg, lru, quotaMgr, netMgr)
+	tracker := metrics.NewTracker(100)
+	engine := router.NewEngine(cfg, resMon, feas, sc, reg, coord, lru, netMgr, quotaMgr, tracker)
 	resMon.SetSimulationOverride(&resources.ResourceState{
 		CPUUsage:       25.0,
 		RAMUsage:       40.0,

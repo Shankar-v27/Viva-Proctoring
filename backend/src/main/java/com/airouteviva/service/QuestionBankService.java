@@ -147,7 +147,29 @@ public class QuestionBankService {
         doc.setStatus(DocumentStatus.UPLOADED);
         doc.setUploadedBy(SecurityUtils.getCurrentUser().map(u -> u.getUsername()).orElse("management"));
 
+        String pdfReqId = "PDF-" + docId;
+        String pdfLeaseId = null;
+        boolean pdfSuccess = false;
+        long pdfStartNs = System.nanoTime();
         try {
+            var acq = goRouterClient.acquireAdmission(new com.airouteviva.client.dto.GoAdmissionAcquireRequest(
+                    pdfReqId,
+                    "MGMT-PDF-UPLOAD",
+                    "PDF_EXTRACTION",
+                    "LOCAL_MODEL",
+                    384.0,
+                    15000L
+            ));
+            if (acq != null && !"ADMITTED".equalsIgnoreCase(acq.getStatus())) {
+                throw new ResponseStatusException(
+                        "DEFERRED".equalsIgnoreCase(acq.getStatus()) ? HttpStatus.TOO_MANY_REQUESTS : HttpStatus.SERVICE_UNAVAILABLE,
+                        "PDF extraction " + acq.getStatus() + ": " + acq.getReason()
+                );
+            }
+            if (acq != null) {
+                pdfLeaseId = acq.getLeaseId();
+            }
+
             Map<String, Object> extracted = pythonAIClient.extractPdf(documentsUrl, bytes, originalName);
             String extStatus = String.valueOf(extracted.getOrDefault("status", "FAILED"));
             doc.setExtractionMethod(strOrNull(extracted.get("extractionMethod")));
@@ -157,16 +179,38 @@ public class QuestionBankService {
             doc.setErrorMessage(strOrNull(extracted.get("errorMessage")));
             if ("OCR_EXTRACTED".equalsIgnoreCase(extStatus)) {
                 doc.setStatus(DocumentStatus.OCR_EXTRACTED);
+                pdfSuccess = true;
             } else if ("EXTRACTED".equalsIgnoreCase(extStatus)) {
                 doc.setStatus(DocumentStatus.EXTRACTED);
+                pdfSuccess = true;
             } else {
                 doc.setStatus(DocumentStatus.FAILED);
             }
+        } catch (ResponseStatusException rse) {
+            throw rse;
         } catch (Exception ex) {
             log.warn("Local PDF extraction failed for {}: {}", docId, ex.getMessage());
             doc.setStatus(DocumentStatus.FAILED);
             doc.setExtractionMethod("NONE");
             doc.setErrorMessage("Local PDF extraction error: " + ex.getMessage());
+        } finally {
+            double pdfElapsedMs = Math.round(((System.nanoTime() - pdfStartNs) / 1_000_000.0) * 100.0) / 100.0;
+            try {
+                com.airouteviva.client.dto.GoExecutionFeedbackRequest fb = new com.airouteviva.client.dto.GoExecutionFeedbackRequest();
+                fb.setRequestId(pdfReqId);
+                fb.setWorkloadType("PDF_EXTRACTION");
+                fb.setSelectedPath("LOCAL_MODEL");
+                fb.setModelIdentifier("pymupdf-rapidocr");
+                fb.setExecutionLatencyMs(pdfElapsedMs);
+                fb.setExecutionSuccess(pdfSuccess);
+                fb.setSessionReference("MGMT-PDF-UPLOAD");
+                goRouterClient.sendExecutionFeedback(fb);
+            } catch (Exception ignored) {
+                // non-fatal best effort
+            }
+            if (pdfLeaseId != null && !pdfLeaseId.isBlank()) {
+                goRouterClient.releaseAdmission(new com.airouteviva.client.dto.GoAdmissionReleaseRequest(pdfLeaseId, pdfReqId, pdfSuccess));
+            }
         }
 
         doc = documentRepository.save(doc);

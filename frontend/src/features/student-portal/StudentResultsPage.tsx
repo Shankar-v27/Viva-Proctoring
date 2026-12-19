@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+﻿import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Award, CheckCircle2, FileText, Mic, Printer } from 'lucide-react';
@@ -81,7 +81,7 @@ export const StudentResultsPage: React.FC = () => {
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 px-3.5 py-2 text-xs font-medium text-white"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-brand hover:bg-brand-hover px-3.5 py-2 text-xs font-medium text-white"
           >
             <Printer className="w-3.5 h-3.5" />
             Print / Save Scorecard PDF
@@ -108,7 +108,7 @@ export const StudentResultsPage: React.FC = () => {
                 }}
                 className={`rounded-xl border px-3.5 py-2 text-xs font-medium transition-colors ${
                   selectedId === s.sessionId
-                    ? 'border-cyan-400/50 bg-cyan-500/15 text-ink'
+                    ? 'border-brand bg-brand-soft text-ink'
                     : 'border-border bg-surface text-muted hover:text-ink'
                 }`}
               >
@@ -140,7 +140,7 @@ export const StudentResultsPage: React.FC = () => {
               <Panel className="p-5 flex flex-wrap items-center justify-between gap-4 print-avoid-break">
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs text-cyan-300">{report.sessionId}</span>
+                    <span className="font-mono text-xs text-brand">{report.sessionId}</span>
                     {standing && <Badge variant={standing.variant}>{standing.label}</Badge>}
                   </div>
                   <h2 className="text-lg font-bold text-ink">
@@ -164,8 +164,8 @@ export const StudentResultsPage: React.FC = () => {
                   <p className="text-xs text-muted pt-0.5">{report.vivaResults.evaluatorSummary}</p>
                 </div>
 
-                <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-5 py-3 text-center">
-                  <p className="text-[11px] text-emerald-200 flex items-center gap-1 justify-center">
+                <div className="rounded-xl border border-emerald-400/30 bg-state-success-bg px-5 py-3 text-center">
+                  <p className="text-[11px] text-state-success flex items-center gap-1 justify-center">
                     <Award className="w-3.5 h-3.5" /> Average Score
                   </p>
                   <p className="text-2xl font-bold text-ink font-mono">{report.vivaResults.overallScore.toFixed(1)}%</p>
@@ -179,7 +179,7 @@ export const StudentResultsPage: React.FC = () => {
                 <Panel className="p-4 space-y-3 print-avoid-break">
                   <SectionHeader
                     title="Speaking & Communication Summary"
-                    action={<Mic className="w-4 h-4 text-cyan-300" />}
+                    action={<Mic className="w-4 h-4 text-brand" />}
                   />
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
                     <div className="rounded-lg border border-border bg-elevated/60 p-2.5">

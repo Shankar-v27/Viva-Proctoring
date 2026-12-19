@@ -13,6 +13,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import InvalidRequestError
+from app.core.executor import run_bounded
 from app.core.logging import get_logger, log_inference
 from app.core.model_registry import get_model_registry
 from app.models.requests import VisionAnalysisRequest
@@ -107,7 +108,8 @@ async def analyze_vision(
             )
 
     try:
-        result = service.analyze(
+        result = await run_bounded(
+            service.analyze,
             workload_type=workload_type,
             image=image,
             candidate_id=candidate_id,
@@ -154,7 +156,7 @@ async def enroll_face(
         allowed_extensions=settings.allowed_image_extensions,
         max_mb=settings.max_image_size_mb,
     )
-    faces, _rows, detector_name = service._detect_faces_internal(image)
+    faces, _rows, detector_name = await run_bounded(service._detect_faces_internal, image)
     if not faces:
         raise InvalidRequestError("Enrollment rejected: no face detected in reference photograph")
     if len(faces) > 1:

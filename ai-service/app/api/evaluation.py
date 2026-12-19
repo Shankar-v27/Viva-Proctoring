@@ -5,6 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends, Request
 
 from app.core.config import Settings, get_settings
+from app.core.executor import run_bounded
 from app.core.logging import get_logger, log_inference
 from app.core.model_registry import get_model_registry
 from app.models.requests import AnswerEvaluationRequest
@@ -28,7 +29,8 @@ async def evaluate_answer(
 ) -> AnswerEvaluationResponse:
     request_id = request.headers.get("X-Request-ID") or f"EVAL-{uuid.uuid4().hex[:8].upper()}"
     try:
-        result = service.evaluate(
+        result = await run_bounded(
+            service.evaluate,
             question=payload.resolved_question(),
             student_answer=payload.studentAnswer,
             reference_answer=payload.referenceAnswer,

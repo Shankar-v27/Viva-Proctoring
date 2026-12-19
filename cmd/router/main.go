@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Vibinchandar2299/Viva-Proctoring/internal/adaptive"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/api"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/cache"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/config"
@@ -21,6 +22,7 @@ import (
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/quota"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/resources"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/router"
+	"github.com/Vibinchandar2299/Viva-Proctoring/internal/scheduler"
 	"github.com/Vibinchandar2299/Viva-Proctoring/internal/scoring"
 )
 
@@ -52,6 +54,10 @@ func main() {
 		"port", cfg.ServerPort,
 		"springBootUrl", cfg.SpringBootURL,
 		"mockExecution", cfg.MockExecution,
+		"strictOfflineMode", cfg.StrictOfflineMode,
+		"managedRamBudgetMb", cfg.Scheduler.ManagedRAMBudgetMb,
+		"maxConcurrency", cfg.Scheduler.MaxGlobalConcurrency,
+		"adaptiveProfilePath", cfg.Adaptive.ProfilePath,
 		"quotaLimit", cfg.SimulatedQuotaLimit,
 	)
 
@@ -64,9 +70,15 @@ func main() {
 	resMonitor.Start(2 * time.Second) // Live sampling every 2 seconds
 	defer resMonitor.Stop()
 
-	// 4. Initialize Decision Pipeline Components
+	// 4. Initialize Decision Pipeline, Adaptive Profiler & Fair Scheduler
+	profiler := adaptive.NewProfiler(cfg.Adaptive)
+	sched := scheduler.NewScheduler(cfg.Scheduler, resMonitor, profiler)
+	sched.Start()
+	defer sched.Stop()
+
 	feasFilter := feasibility.NewFilter(cfg, pathRegistry, lruCache, networkMgr, quotaMgr)
 	scorer := scoring.NewScorer(cfg)
+	scorer.SetProfiler(profiler)
 	tracker := metrics.NewTracker(1000)
 	coordinator := paths.NewExecutionCoordinator(cfg, lruCache, quotaMgr, networkMgr)
 
@@ -83,6 +95,8 @@ func main() {
 		quotaMgr,
 		tracker,
 	)
+	engine.SetProfiler(profiler)
+	engine.SetScheduler(sched)
 
 	// 6. Setup HTTP API Server
 	apiHandler := api.NewHandler(engine, cfg)
@@ -91,8 +105,8 @@ func main() {
 	server := &http.Server{
 		Addr:         fmt.Sprintf(":%d", cfg.ServerPort),
 		Handler:      httpHandler,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
+		ReadTimeout:  30 * time.Second,
+		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
 
@@ -117,6 +131,9 @@ func main() {
 
 	if err := server.Shutdown(ctx); err != nil {
 		slog.Error("Forced shutdown error", "error", err)
+	}
+	if err := profiler.SaveToDisk(); err != nil {
+		slog.Warn("Failed saving adaptive profiles on shutdown", "error", err)
 	}
 
 	slog.Info("Service stopped cleanly")

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
@@ -166,7 +166,7 @@ export const SessionDetailPage: React.FC = () => {
       <Panel className="p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="font-mono text-xs text-cyan-300">{session.sessionId}</span>
+            <span className="font-mono text-xs text-brand">{session.sessionId}</span>
             <SessionStatusBadge status={session.status} />
           </div>
           <h1 className="text-lg font-semibold text-ink mt-1">{session.topic}</h1>
@@ -191,7 +191,7 @@ export const SessionDetailPage: React.FC = () => {
             <>
               <Link
                 to={`/student/viva/${session.sessionId}`}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white px-3.5 py-2 text-xs font-medium"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand hover:bg-brand-hover text-white px-3.5 py-2 text-xs font-medium"
               >
                 <Video className="w-3.5 h-3.5" />
                 Open Live Exam Room
@@ -202,7 +202,7 @@ export const SessionDetailPage: React.FC = () => {
                 disabled={completeMut.isPending}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-elevated hover:bg-subtle px-3.5 py-2 text-xs font-medium text-ink"
               >
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                <CheckCircle2 className="w-3.5 h-3.5 text-state-success" />
                 Complete Session
               </button>
             </>
@@ -211,7 +211,7 @@ export const SessionDetailPage: React.FC = () => {
             <button
               type="button"
               onClick={() => navigate(`/management/reports/${session.sessionId}`)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white px-3.5 py-2 text-xs font-medium"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand hover:bg-brand-hover text-white px-3.5 py-2 text-xs font-medium"
             >
               <FileBarChart2 className="w-3.5 h-3.5" />
               View Final Report
@@ -220,7 +220,7 @@ export const SessionDetailPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setDeleteConfirmOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 px-3.5 py-2 text-xs font-medium transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-state-critical-border bg-state-critical-bg hover:bg-rose-500/20 text-state-critical px-3.5 py-2 text-xs font-medium transition-colors"
           >
             <Trash2 className="w-3.5 h-3.5" />
             Delete Session
@@ -248,7 +248,7 @@ export const SessionDetailPage: React.FC = () => {
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
                 tab === t.id
-                  ? 'bg-violet-500/15 text-ink border border-violet-500/30'
+                  ? 'bg-brand-soft text-ink border border-brand-border'
                   : 'text-muted hover:text-ink hover:bg-subtle'
               )}
             >
@@ -279,7 +279,7 @@ export const SessionDetailPage: React.FC = () => {
                       disabled={followupMut.isPending}
                       className="inline-flex items-center gap-1 rounded-md border border-border bg-elevated hover:bg-subtle px-2.5 py-1 text-[11px] font-medium text-ink"
                     >
-                      <MessageSquarePlus className="w-3 h-3 text-cyan-300" />
+                      <MessageSquarePlus className="w-3 h-3 text-brand" />
                       Generate Follow-Up
                     </button>
                   )}

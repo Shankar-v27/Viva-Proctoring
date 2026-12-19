@@ -26,9 +26,11 @@ type RoutingDecisionRecord struct {
 	PrivacyRestricted bool                                                `json:"privacyRestricted"`
 	FallbackUsed      bool                                                `json:"fallbackUsed"`
 	ProviderOrModel   string                                              `json:"providerOrModel,omitempty"`
-	RoutingLatencyMs  float64                                             `json:"routingLatencyMs"`
-	LatencyMs         float64                                             `json:"latencyMs"`
-	EstimatedCost     float64                                             `json:"estimatedCost"`
+	RoutingLatencyMs   float64                                             `json:"routingLatencyMs"`
+	LatencyMs          float64                                             `json:"latencyMs"`
+	PredictedLatencyMs float64                                             `json:"predictedLatencyMs,omitempty"`
+	AdaptiveInfluenced bool                                                `json:"adaptiveInfluenced"`
+	EstimatedCost      float64                                             `json:"estimatedCost"`
 	CacheHit          bool                                                `json:"cacheHit"`
 	IsAdaptation      bool                                                `json:"isAdaptation"`
 	Timestamp         string                                              `json:"timestamp"`

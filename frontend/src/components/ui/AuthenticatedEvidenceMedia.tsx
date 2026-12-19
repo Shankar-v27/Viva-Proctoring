@@ -72,9 +72,9 @@ export const AuthenticatedEvidenceImage: React.FC<AuthenticatedEvidenceImageProp
       <button
         type="button"
         onClick={() => onClick?.(blobUrl, mimeType)}
-        className={cn('flex flex-col items-center justify-center bg-black/70 text-violet-200 text-[11px] gap-1', className)}
+        className={cn('flex flex-col items-center justify-center bg-elevated text-muted text-[11px] gap-1', className)}
       >
-        <Video className="w-5 h-5 text-violet-300" />
+        <Video className="w-5 h-5 text-brand" />
         <span>Play Clip</span>
       </button>
     );

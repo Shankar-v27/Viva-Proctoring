@@ -1102,7 +1102,7 @@ export const LiveExamPage: React.FC = () => {
 
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5 rounded-lg border border-border bg-elevated px-3 py-1.5 text-xs font-mono text-ink">
-            <Clock className="w-3.5 h-3.5 text-cyan-300" />
+            <Clock className="w-3.5 h-3.5 text-brand" />
             {remainingMs != null ? `Left ${formatDurationMs(remainingMs)}` : formatDurationMs(elapsedMs)}
           </div>
           {session.status === 'CREATED' && (
@@ -1124,7 +1124,7 @@ export const LiveExamPage: React.FC = () => {
               type="button"
               onClick={() => completeMut.mutate()}
               disabled={completeMut.isPending}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 px-3.5 py-1.5 text-xs font-medium text-white"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand hover:bg-brand-hover px-3.5 py-1.5 text-xs font-medium text-white"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
               Finish Viva
@@ -1135,20 +1135,20 @@ export const LiveExamPage: React.FC = () => {
 
       {/* Live Proctoring Violation Banner */}
       {activeAlertBanner && isActive && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-rose-200">
+        <div className="rounded-xl border border-state-critical-border bg-state-critical-bg px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-state-critical">
           <span className="flex items-center gap-2 font-medium">
-            <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+            <ShieldAlert className="w-4 h-4 text-state-critical shrink-0" />
             {activeAlertBanner}
           </span>
-          <span className="font-mono text-[10px] text-rose-300">LOCAL PROCTORING ALERT</span>
+          <span className="font-mono text-[10px] text-state-critical">LOCAL PROCTORING ALERT</span>
         </div>
       )}
 
       {/* Fullscreen & Tab-Switch Lock Prompt when active proctored exam is not in fullscreen */}
       {fullscreenGateNeeded && !studentPopup && (
-        <Panel className="p-4 border-rose-500/40 bg-rose-500/10 flex flex-wrap items-center justify-between gap-3">
+        <Panel className="p-4 border-state-critical-border bg-state-critical-bg flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-xs text-rose-100">
-            <Maximize2 className="w-4 h-4 text-rose-300 shrink-0" />
+            <Maximize2 className="w-4 h-4 text-state-critical shrink-0" />
             <span>
               <strong>Fullscreen Exam Mode Required:</strong> Questions and answer submission are paused until you enter fullscreen mode.
             </span>
@@ -1166,7 +1166,7 @@ export const LiveExamPage: React.FC = () => {
 
       {/* Pre-Exam Onboarding: Instructions, Device Checks, and Local Identity Verification */}
       {needsVerificationGate && (
-        <Panel className="p-4 border-cyan-500/30 space-y-4">
+        <Panel className="p-4 border-brand-border space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-ink">Pre-Exam Instructions & Device Verification</h2>
@@ -1192,10 +1192,10 @@ export const LiveExamPage: React.FC = () => {
                 onClick={enableCamera}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-elevated border border-border hover:bg-subtle px-2.5 py-1.5 text-xs font-medium text-ink"
               >
-                <Camera className="w-3.5 h-3.5 text-cyan-300" />
+                <Camera className="w-3.5 h-3.5 text-brand" />
                 {camPerm === 'granted' ? 'Camera Ready ✓' : 'Enable Camera'}
               </button>
-              {camError && <p className="text-[11px] text-rose-400">{camError}</p>}
+              {camError && <p className="text-[11px] text-state-critical">{camError}</p>}
             </div>
 
             <div className="rounded-lg border border-border bg-elevated/60 p-3 space-y-1.5">
@@ -1206,10 +1206,10 @@ export const LiveExamPage: React.FC = () => {
                 onClick={testMicrophone}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-elevated border border-border hover:bg-subtle px-2.5 py-1.5 text-xs font-medium text-ink"
               >
-                <Mic className="w-3.5 h-3.5 text-cyan-300" />
+                <Mic className="w-3.5 h-3.5 text-brand" />
                 {micPerm === 'granted' ? 'Microphone Ready ✓' : 'Test Microphone'}
               </button>
-              {micError && <p className="text-[11px] text-rose-400">{micError}</p>}
+              {micError && <p className="text-[11px] text-state-critical">{micError}</p>}
             </div>
 
             <div className="rounded-lg border border-border bg-elevated/60 p-3 space-y-1.5">
@@ -1226,13 +1226,13 @@ export const LiveExamPage: React.FC = () => {
                   }
                   identityMut.mutate();
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-45 px-2.5 py-1.5 text-xs font-medium text-white"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-45 px-2.5 py-1.5 text-xs font-medium text-white"
               >
                 <UserCheck className="w-3.5 h-3.5" />
                 {identityMut.isPending ? 'Verifying...' : identityVerified ? 'Re-verify Identity' : 'Verify Identity'}
               </button>
               {identityStatus && (
-                <p className={cn('text-[11px]', identityStatus.verified ? 'text-emerald-400' : 'text-rose-400')}>
+                <p className={cn('text-[11px]', identityStatus.verified ? 'text-state-success' : 'text-state-critical')}>
                   {identityStatus.message || (identityStatus.verified ? 'Verified ✓' : identityStatus.reason || 'Failed')}
                 </p>
               )}
@@ -1273,7 +1273,7 @@ export const LiveExamPage: React.FC = () => {
 
             <div className="h-1.5 w-full rounded-full bg-elevated overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-violet-500 to-cyan-400 transition-all duration-300"
+                className="h-full bg-brand transition-all duration-300"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
@@ -1303,7 +1303,7 @@ export const LiveExamPage: React.FC = () => {
                   onClick={() => setAnswerMode('audio')}
                   className={cn(
                     'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
-                    answerMode === 'audio' ? 'bg-violet-600 text-white' : 'text-muted hover:text-ink'
+                    answerMode === 'audio' ? 'bg-brand text-white' : 'text-muted hover:text-ink'
                   )}
                 >
                   Audio Recording (STT)
@@ -1313,7 +1313,7 @@ export const LiveExamPage: React.FC = () => {
                   onClick={() => setAnswerMode('text')}
                   className={cn(
                     'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
-                    answerMode === 'text' ? 'bg-violet-600 text-white' : 'text-muted hover:text-ink'
+                    answerMode === 'text' ? 'bg-brand text-white' : 'text-muted hover:text-ink'
                   )}
                 >
                   Written Answer
@@ -1338,9 +1338,9 @@ export const LiveExamPage: React.FC = () => {
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-muted flex items-center gap-1.5">
                     {micPerm === 'denied' ? (
-                      <MicOff className="w-3.5 h-3.5 text-rose-400" />
+                      <MicOff className="w-3.5 h-3.5 text-state-critical" />
                     ) : (
-                      <Mic className="w-3.5 h-3.5 text-cyan-300" />
+                      <Mic className="w-3.5 h-3.5 text-brand" />
                     )}
                     Microphone permission: <strong className="text-ink uppercase">{micPerm}</strong>
                   </span>
@@ -1350,7 +1350,7 @@ export const LiveExamPage: React.FC = () => {
                 </div>
 
                 {micPerm === 'denied' && (
-                  <p className="text-xs text-rose-400">
+                  <p className="text-xs text-state-critical">
                     Browser microphone access was denied. Enable mic permissions in site settings or switch to Written Answer mode.
                   </p>
                 )}
@@ -1359,7 +1359,7 @@ export const LiveExamPage: React.FC = () => {
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-[11px] text-muted">
                       <span>Mic input level</span>
-                      <span className="font-mono text-cyan-300">{micLevel}%</span>
+                      <span className="font-mono text-brand">{micLevel}%</span>
                     </div>
                     <div className="h-1.5 w-full rounded-full bg-surface overflow-hidden">
                       <div
@@ -1379,7 +1379,7 @@ export const LiveExamPage: React.FC = () => {
                       type="button"
                       disabled={!canEditCurrentAnswer}
                       onClick={startRecording}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-45 px-4 py-2 text-xs font-medium text-white"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-45 px-4 py-2 text-xs font-medium text-white"
                     >
                       <Mic className="w-3.5 h-3.5" />
                       {isQuestionLocked ? 'Answer Locked' : recordedBlob ? 'Re-record Answer' : 'Start Recording'}
@@ -1402,7 +1402,7 @@ export const LiveExamPage: React.FC = () => {
                       onClick={() => void runTranscriptPreview(currentQ?.questionId, recordedBlob, recordedDurationMs)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface hover:bg-subtle disabled:opacity-50 px-3 py-2 text-xs font-medium text-ink"
                     >
-                      <RefreshCw className={cn('w-3.5 h-3.5 text-cyan-300', transcribingPreview && 'animate-spin')} />
+                      <RefreshCw className={cn('w-3.5 h-3.5 text-brand', transcribingPreview && 'animate-spin')} />
                       {transcribingPreview ? 'Transcribing...' : 'Re-transcribe STT'}
                     </button>
                   )}
@@ -1413,9 +1413,9 @@ export const LiveExamPage: React.FC = () => {
                 )}
 
                 {(transcribingPreview || (liveTranscript && (!liveTranscript.questionId || liveTranscript.questionId === currentQ?.questionId))) && (
-                  <div className="rounded-lg border border-cyan-500/30 bg-surface/80 p-3 space-y-1 text-xs">
+                  <div className="rounded-lg border border-brand-border bg-surface/80 p-3 space-y-1 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-semibold text-cyan-300">
+                      <span className="font-semibold text-brand">
                         {transcribingPreview ? 'Transcribing audio locally via Faster-Whisper...' : 'Speech-to-Text Transcript'}
                       </span>
                       {liveTranscript?.model && !transcribingPreview && (
@@ -1444,7 +1444,7 @@ export const LiveExamPage: React.FC = () => {
                       ? 'Type candidate viva response...'
                       : 'Complete Camera, Microphone, and Identity Verification above to unlock answering...'
                 }
-                className="w-full rounded-xl border border-border bg-elevated p-3 text-xs text-ink placeholder:text-muted focus:outline-none focus:border-violet-500 disabled:opacity-60"
+                className="w-full rounded-md border border-border-strong bg-surface p-3 text-sm text-ink placeholder:text-disabled focus:outline-none focus:border-brand focus:ring-2 focus:ring-teal-700/15 disabled:opacity-60"
               />
             )}
 
@@ -1455,7 +1455,7 @@ export const LiveExamPage: React.FC = () => {
                 onClick={() => followupMut.mutate()}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-elevated hover:bg-subtle disabled:opacity-45 px-3 py-2 text-xs font-medium text-ink"
               >
-                <MessageSquarePlus className="w-3.5 h-3.5 text-cyan-300" />
+                <MessageSquarePlus className="w-3.5 h-3.5 text-brand" />
                 {followupMut.isPending
                   ? 'Generating...'
                   : followUpLimitReached
@@ -1467,7 +1467,7 @@ export const LiveExamPage: React.FC = () => {
                 type="button"
                 disabled={!canEditCurrentAnswer || submitAnswerMut.isPending || recording || !currentQ}
                 onClick={() => submitAnswerMut.mutate()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-45 px-4 py-2 text-xs font-medium text-white"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand hover:bg-brand-hover disabled:opacity-45 px-4 py-2 text-xs font-medium text-white"
               >
                 {submitAnswerMut.isPending ? (
                   <>
@@ -1491,7 +1491,7 @@ export const LiveExamPage: React.FC = () => {
 
           {/* Submitted Confirmation Only (No Scores / Semantic Analysis Revealed During Exam) */}
           {activeQuestionResult && (
-            <Panel className="p-4 border-emerald-500/30 space-y-2">
+            <Panel className="p-4 border-state-success-border space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-ink">Answer Submitted ({currentQ?.questionId})</span>
                 <Badge variant="emerald">Saved</Badge>
@@ -1511,7 +1511,7 @@ export const LiveExamPage: React.FC = () => {
           <Panel className="p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-ink flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-cyan-300" />
+                <ShieldCheck className="w-4 h-4 text-brand" />
                 Candidate Camera & Local Proctoring
               </span>
               <Badge variant={wsStatus === 'CONNECTED' ? 'emerald' : 'amber'}>
@@ -1559,7 +1559,7 @@ export const LiveExamPage: React.FC = () => {
               {camPerm !== 'granted' && (
                 <div className="text-center p-4 space-y-2">
                   {camPerm === 'denied' ? (
-                    <VideoOff className="w-6 h-6 text-rose-400 mx-auto" />
+                    <VideoOff className="w-6 h-6 text-state-critical mx-auto" />
                   ) : (
                     <Camera className="w-6 h-6 text-muted mx-auto" />
                   )}
@@ -1595,14 +1595,14 @@ export const LiveExamPage: React.FC = () => {
 
       {/* Student-Safe Proctoring Alert Popup */}
       {studentPopup && isActive && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="max-w-md w-full rounded-2xl border border-rose-500/45 bg-surface p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-ink/40 flex items-center justify-center p-4">
+          <div className="max-w-md w-full rounded-2xl border border-rose-500/45 bg-surface p-6 shadow-dropdown space-y-4">
             <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/35 flex items-center justify-center shrink-0">
-                <ShieldAlert className="w-5 h-5 text-rose-400" />
+              <div className="w-10 h-10 rounded-xl bg-state-critical-bg border border-state-critical-border flex items-center justify-center shrink-0">
+                <ShieldAlert className="w-5 h-5 text-state-critical" />
               </div>
               <div className="space-y-1">
-                <p className="text-[11px] font-mono uppercase tracking-wider text-rose-300">Proctoring Notice</p>
+                <p className="text-[11px] font-mono uppercase tracking-wider text-state-critical">Proctoring Notice</p>
                 <h3 className="text-base font-semibold text-ink">{studentPopup.title}</h3>
                 <p className="text-xs text-muted leading-relaxed">{studentPopup.message}</p>
               </div>

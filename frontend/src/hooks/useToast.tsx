@@ -44,22 +44,22 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           {toasts.map((t) => (
             <motion.div
               key={t.id}
-              initial={{ opacity: 0, y: 12, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.96 }}
-              transition={{ duration: 0.18 }}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 6 }}
+              transition={{ duration: 0.14 }}
               className={cn(
-                'pointer-events-auto flex items-start gap-3 rounded-xl border bg-surface/95 backdrop-blur-md p-3.5 shadow-panel',
-                t.variant === 'success' && 'border-emerald-500/30',
-                t.variant === 'error' && 'border-rose-500/35',
-                t.variant === 'warning' && 'border-amber-500/35',
-                t.variant === 'info' && 'border-cyan-500/30'
+                'pointer-events-auto flex items-start gap-2.5 rounded-lg border bg-surface p-3 shadow-dropdown',
+                t.variant === 'success' && 'border-state-success-border',
+                t.variant === 'error' && 'border-state-critical-border',
+                t.variant === 'warning' && 'border-state-warning-border',
+                t.variant === 'info' && 'border-brand-border'
               )}
             >
-              {t.variant === 'success' && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />}
-              {t.variant === 'error' && <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />}
-              {t.variant === 'warning' && <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />}
-              {t.variant === 'info' && <Info className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />}
+              {t.variant === 'success' && <CheckCircle2 className="w-4 h-4 text-state-success shrink-0 mt-0.5" />}
+              {t.variant === 'error' && <AlertCircle className="w-4 h-4 text-state-critical shrink-0 mt-0.5" />}
+              {t.variant === 'warning' && <AlertCircle className="w-4 h-4 text-state-warning shrink-0 mt-0.5" />}
+              {t.variant === 'info' && <Info className="w-4 h-4 text-brand shrink-0 mt-0.5" />}
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-semibold text-ink">{t.title}</p>
                 {t.description && <p className="text-xs text-muted mt-0.5 break-words">{t.description}</p>}

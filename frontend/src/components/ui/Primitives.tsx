@@ -1,5 +1,4 @@
 import React from 'react';
-import { motion } from 'framer-motion';
 import { AlertTriangle, Inbox, RefreshCw } from 'lucide-react';
 import { cn } from '@/utils/cn';
 
@@ -8,16 +7,34 @@ export const Panel: React.FC<{
   className?: string;
   hover?: boolean;
 }> = ({ children, className, hover = false }) => (
-  <motion.div
-    whileHover={hover ? { y: -2, transition: { duration: 0.16 } } : undefined}
+  <div
     className={cn(
-      'rounded-xl border border-border bg-surface/95 shadow-panel transition-colors',
-      hover && 'hover:border-slate-500/35',
+      'rounded-lg border border-border bg-surface shadow-panel transition-colors',
+      hover && 'hover:border-border-strong',
       className
     )}
   >
     {children}
-  </motion.div>
+  </div>
+);
+
+export const PageHeader: React.FC<{
+  title: string;
+  description?: string;
+  actions?: React.ReactNode;
+  badge?: React.ReactNode;
+  className?: string;
+}> = ({ title, description, actions, badge, className }) => (
+  <div className={cn('flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between pb-4 border-b border-border', className)}>
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="text-xl font-semibold tracking-tight text-ink">{title}</h1>
+        {badge}
+      </div>
+      {description && <p className="mt-1 text-sm text-muted max-w-2xl">{description}</p>}
+    </div>
+    {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
+  </div>
 );
 
 export const SectionHeader: React.FC<{
@@ -25,34 +42,124 @@ export const SectionHeader: React.FC<{
   subtitle?: string;
   action?: React.ReactNode;
 }> = ({ title, subtitle, action }) => (
-  <div className="flex flex-wrap items-center justify-between gap-3">
-    <div>
+  <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="min-w-0">
       <h2 className="text-sm font-semibold tracking-tight text-ink">{title}</h2>
       {subtitle && <p className="text-xs text-muted mt-0.5">{subtitle}</p>}
     </div>
-    {action}
+    {action && <div className="shrink-0">{action}</div>}
   </div>
 );
 
+export const MetricCard: React.FC<{
+  label: string;
+  value: React.ReactNode;
+  helper?: React.ReactNode;
+  icon?: React.ReactNode;
+  tone?: 'default' | 'brand' | 'success' | 'warning' | 'critical';
+  className?: string;
+}> = ({ label, value, helper, icon, tone = 'default', className }) => {
+  const valueColor =
+    tone === 'brand'
+      ? 'text-brand'
+      : tone === 'success'
+      ? 'text-state-success'
+      : tone === 'warning'
+      ? 'text-state-warning'
+      : tone === 'critical'
+      ? 'text-state-critical'
+      : 'text-ink';
+
+  return (
+    <Panel className={cn('p-4', className)}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-muted truncate">{label}</span>
+        {icon && <span className="text-muted shrink-0">{icon}</span>}
+      </div>
+      <div className={cn('mt-2 text-2xl font-semibold tracking-tight tabular-nums leading-none', valueColor)}>
+        {value}
+      </div>
+      {helper && <div className="mt-1.5 text-xs text-muted truncate">{helper}</div>}
+    </Panel>
+  );
+};
+
+export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
+  size?: 'sm' | 'md';
+}
+
+export const Button: React.FC<ButtonProps> = ({
+  variant = 'secondary',
+  size = 'md',
+  className,
+  type = 'button',
+  ...props
+}) => {
+  const variants: Record<NonNullable<ButtonProps['variant']>, string> = {
+    primary: 'bg-brand text-white border border-brand hover:bg-brand-hover hover:border-brand-hover shadow-sm',
+    secondary: 'bg-surface text-ink border border-border-strong hover:bg-subtle',
+    ghost: 'bg-transparent text-ink-secondary border border-transparent hover:bg-subtle hover:text-ink',
+    danger: 'bg-state-critical text-white border border-state-critical hover:opacity-95',
+  };
+  const sizes: Record<NonNullable<ButtonProps['size']>, string> = {
+    sm: 'h-8 px-2.5 text-xs rounded-md gap-1.5',
+    md: 'h-9 px-3.5 text-sm rounded-md gap-2',
+  };
+  return (
+    <button
+      type={type}
+      className={cn(
+        'inline-flex items-center justify-center font-medium transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-teal-700/20',
+        variants[variant],
+        sizes[size],
+        className
+      )}
+      {...props}
+    />
+  );
+};
+
+export type BadgeVariant =
+  | 'default'
+  | 'brand'
+  | 'success'
+  | 'warning'
+  | 'critical'
+  | 'neutral'
+  // Backward-compatible semantic aliases (mapped cleanly to calm enterprise palette)
+  | 'violet'
+  | 'cyan'
+  | 'emerald'
+  | 'amber'
+  | 'rose'
+  | 'blue';
+
 export const Badge: React.FC<{
   children: React.ReactNode;
-  variant?: 'default' | 'violet' | 'cyan' | 'emerald' | 'amber' | 'rose' | 'blue';
+  variant?: BadgeVariant;
   className?: string;
 }> = ({ children, variant = 'default', className }) => {
-  const styles: Record<NonNullable<typeof variant>, string> = {
-    default: 'bg-subtle text-muted border-border',
-    violet: 'bg-violet-500/12 text-violet-300 border-violet-500/25',
-    cyan: 'bg-cyan-500/12 text-cyan-300 border-cyan-500/25',
-    emerald: 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25',
-    amber: 'bg-amber-500/12 text-amber-300 border-amber-500/25',
-    rose: 'bg-rose-500/12 text-rose-300 border-rose-500/25',
-    blue: 'bg-blue-500/12 text-blue-300 border-blue-500/25',
+  const styles: Record<BadgeVariant, string> = {
+    default: 'bg-elevated text-ink-secondary border-border',
+    neutral: 'bg-state-neutral-bg text-ink-secondary border-state-neutral-border',
+    brand: 'bg-brand-soft text-brand border-brand-border',
+    success: 'bg-state-success-bg text-state-success border-state-success-border',
+    warning: 'bg-state-warning-bg text-state-warning border-state-warning-border',
+    critical: 'bg-state-critical-bg text-state-critical border-state-critical-border',
+    // Aliases mapped strictly to our restrained enterprise palette (zero neon/purple identity)
+    violet: 'bg-elevated text-ink border-border-strong',
+    cyan: 'bg-brand-soft text-brand border-brand-border',
+    blue: 'bg-state-neutral-bg text-ink-secondary border-state-neutral-border',
+    emerald: 'bg-state-success-bg text-state-success border-state-success-border',
+    amber: 'bg-state-warning-bg text-state-warning border-state-warning-border',
+    rose: 'bg-state-critical-bg text-state-critical border-state-critical-border',
   };
 
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium',
+        'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-4 whitespace-nowrap',
         styles[variant],
         className
       )}
@@ -68,15 +175,15 @@ export const StatusDot: React.FC<{
 }> = ({ state, pulse = false }) => {
   const color =
     state === 'online'
-      ? 'bg-emerald-400'
+      ? 'bg-state-success'
       : state === 'degraded' || state === 'connecting'
-      ? 'bg-amber-400'
-      : 'bg-rose-400';
+      ? 'bg-state-warning'
+      : 'bg-state-critical';
 
   return (
     <span className="relative flex h-2 w-2 shrink-0">
       {pulse && state === 'online' && (
-        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
+        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-state-success opacity-40" />
       )}
       <span className={cn('relative inline-flex rounded-full h-2 w-2', color)} />
     </span>
@@ -84,7 +191,7 @@ export const StatusDot: React.FC<{
 };
 
 export const SkeletonBlock: React.FC<{ className?: string }> = ({ className }) => (
-  <div className={cn('animate-pulse rounded-lg bg-subtle', className)} />
+  <div className={cn('animate-pulse rounded-md bg-elevated', className)} />
 );
 
 export const EmptyState: React.FC<{
@@ -93,12 +200,12 @@ export const EmptyState: React.FC<{
   icon?: React.ReactNode;
   action?: React.ReactNode;
 }> = ({ title, description, icon, action }) => (
-  <div className="flex flex-col items-center justify-center text-center py-10 px-4">
-    <div className="h-10 w-10 rounded-xl border border-border bg-elevated flex items-center justify-center text-muted mb-3">
+  <div className="flex flex-col items-center justify-center text-center py-12 px-4">
+    <div className="h-10 w-10 rounded-lg border border-border bg-elevated flex items-center justify-center text-muted mb-3">
       {icon || <Inbox className="w-5 h-5" />}
     </div>
     <p className="text-sm font-medium text-ink">{title}</p>
-    <p className="text-xs text-muted max-w-sm mt-1">{description}</p>
+    <p className="text-xs text-muted max-w-sm mt-1 leading-relaxed">{description}</p>
     {action && <div className="mt-4">{action}</div>}
   </div>
 );
@@ -108,23 +215,19 @@ export const UnavailableNotice: React.FC<{
   message: string;
   onRetry?: () => void;
 }> = ({ title, message, onRetry }) => (
-  <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-4 flex items-start justify-between gap-4">
+  <div className="rounded-lg border border-state-warning-border bg-state-warning-bg p-4 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
     <div className="flex items-start gap-3">
-      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+      <AlertTriangle className="w-4 h-4 text-state-warning shrink-0 mt-0.5" />
       <div>
-        <p className="text-xs font-semibold text-amber-200">{title}</p>
-        <p className="text-xs text-muted mt-0.5">{message}</p>
+        <p className="text-xs font-semibold text-state-warning">{title}</p>
+        <p className="text-xs text-ink-secondary mt-0.5">{message}</p>
       </div>
     </div>
     {onRetry && (
-      <button
-        type="button"
-        onClick={onRetry}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-elevated px-2.5 py-1 text-xs font-medium text-ink hover:bg-subtle transition-colors shrink-0"
-      >
-        <RefreshCw className="w-3 h-3" />
+      <Button variant="secondary" size="sm" onClick={onRetry}>
+        <RefreshCw className="w-3.5 h-3.5" />
         Retry
-      </button>
+      </Button>
     )}
   </div>
 );

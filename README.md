@@ -215,3 +215,14 @@ In Linux / macOS / Git Bash:
 chmod +x ./scripts/demo_scenarios.sh
 ./scripts/demo_scenarios.sh
 ```
+
+---
+
+## 6. AIFEC Upgrade — Adaptive Intelligence & Fair Execution Control
+
+AI-ROUTE VIVA now includes:
+1. **Closed-Loop Self-Calibrating AI Request Router** (`internal/adaptive/profiler.go`): EWMA latency & memory calibration, bounded rolling P50/P95 windows, maturity-gated blending, idempotent feedback ingestion (`POST /execution-feedback`), and atomic local JSON persistence.
+2. **Multi-Session Fair Scheduler with Predictive Admission Control** (`internal/scheduler/scheduler.go`): server-derived priority tiers (`CRITICAL`–`BACKGROUND`), weighted round-robin across tiers + round-robin across opaque sessions, priority aging, and strict **8192 MB** managed RAM reservations (`POST /admission/acquire`, `POST /admission/release`, `GET /admission/status`).
+3. **Strict Offline Guard by Default** (`STRICT_OFFLINE_MODE=true` across Go, Spring Boot, and Python `OFFLINE_MODE=true`).
+
+See [docs/AIFEC_ARCHITECTURE.md](docs/AIFEC_ARCHITECTURE.md) for the updated Mermaid architecture diagram, math, API contracts, configuration variables, benchmark methodology, and reproducible results (`go run ./cmd/benchmark`).

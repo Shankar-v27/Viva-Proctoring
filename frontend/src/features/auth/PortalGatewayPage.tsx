@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { Cpu, GraduationCap, ShieldCheck, ArrowRight } from 'lucide-react';
+import { ArrowRight, Cpu, GraduationCap, Lock, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/lib/auth/AuthContext';
 
 export const PortalGatewayPage: React.FC = () => {
@@ -14,57 +14,80 @@ export const PortalGatewayPage: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-canvas text-ink flex flex-col justify-center items-center px-4 py-12">
-      <div className="max-w-3xl w-full space-y-8">
-        <div className="text-center space-y-3">
-          <div className="inline-flex items-center gap-2 rounded-full border border-violet-400/30 bg-violet-500/10 px-3.5 py-1 text-xs font-semibold text-violet-300">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            AI-ROUTE VIVA · Dual-Portal Platform
+    <div className="min-h-screen bg-canvas text-ink flex flex-col">
+      <header className="h-[60px] border-b border-border bg-surface px-6 flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <div className="h-8 w-8 rounded-md bg-brand text-white flex items-center justify-center">
+            <Cpu className="w-4 h-4" />
           </div>
-          <h1 className="text-3xl font-bold tracking-tight text-ink">Select Your Portal</h1>
-          <p className="text-sm text-muted max-w-xl mx-auto">
-            Management and Student experiences are strictly separated with role-based authentication and local AI proctoring privacy.
-          </p>
+          <span className="text-sm font-semibold tracking-tight text-ink">AI-ROUTE VIVA</span>
         </div>
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
+          <Lock className="w-3.5 h-3.5 text-brand" />
+          Local-first · Privacy-verified
+        </span>
+      </header>
 
-        <div className="grid md:grid-cols-2 gap-5">
-          <Link
-            to="/management/login"
-            className="group rounded-2xl border border-border bg-surface hover:border-violet-400/50 p-6 transition-all space-y-4"
-          >
-            <div className="h-11 w-11 rounded-xl bg-violet-500/15 border border-violet-400/30 flex items-center justify-center">
-              <Cpu className="w-5 h-5 text-violet-300" />
+      <main className="flex-1 flex items-center justify-center px-4 py-12">
+        <div className="w-full max-w-3xl space-y-8">
+          <div className="space-y-2.5 text-center sm:text-left">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-brand-border bg-brand-soft px-3 py-1 text-xs font-medium text-brand">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Enterprise Viva & AI Infrastructure
             </div>
-            <div className="space-y-1.5">
-              <h2 className="text-lg font-bold text-ink">Management Portal</h2>
-              <p className="text-xs text-muted leading-relaxed">
-                For Teachers & Administrators: student registration, PDF question banks, AI question generation, live proctoring, and Go AI Router monitoring.
-              </p>
-            </div>
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-300 group-hover:translate-x-1 transition-transform">
-              Management Login <ArrowRight className="w-3.5 h-3.5" />
-            </span>
-          </Link>
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-ink">
+              Choose your workspace
+            </h1>
+            <p className="text-sm text-muted max-w-xl">
+              Separate role-authenticated portals for institutional staff and examination candidates, backed by local AI inference and resource-aware routing.
+            </p>
+          </div>
 
-          <Link
-            to="/student/login"
-            className="group rounded-2xl border border-border bg-surface hover:border-cyan-400/50 p-6 transition-all space-y-4"
-          >
-            <div className="h-11 w-11 rounded-xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center">
-              <GraduationCap className="w-5 h-5 text-cyan-300" />
-            </div>
-            <div className="space-y-1.5">
-              <h2 className="text-lg font-bold text-ink">Student Portal</h2>
-              <p className="text-xs text-muted leading-relaxed">
-                For Candidates: view assigned Viva sessions, complete camera & identity checks, answer questions with local speech/proctoring, and review results.
-              </p>
-            </div>
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-300 group-hover:translate-x-1 transition-transform">
-              Student Login <ArrowRight className="w-3.5 h-3.5" />
-            </span>
-          </Link>
+          <div className="grid md:grid-cols-2 gap-4">
+            <Link
+              to="/management/login"
+              className="group rounded-lg border border-border bg-surface hover:border-brand p-6 shadow-panel transition-colors flex flex-col justify-between gap-6"
+            >
+              <div className="space-y-3">
+                <div className="h-10 w-10 rounded-md bg-brand-soft border border-brand-border text-brand flex items-center justify-center">
+                  <Cpu className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-base font-semibold text-ink">Management Portal</h2>
+                  <p className="text-sm text-muted leading-relaxed">
+                    For Teachers &amp; Administrators: student registry, question banks, viva scheduling, live proctoring, and AIFEC router monitoring.
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-sm font-medium text-brand">
+                Management Login
+                <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+              </span>
+            </Link>
+
+            <Link
+              to="/student/login"
+              className="group rounded-lg border border-border bg-surface hover:border-brand p-6 shadow-panel transition-colors flex flex-col justify-between gap-6"
+            >
+              <div className="space-y-3">
+                <div className="h-10 w-10 rounded-md bg-elevated border border-border-strong text-ink flex items-center justify-center">
+                  <GraduationCap className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-base font-semibold text-ink">Student Portal</h2>
+                  <p className="text-sm text-muted leading-relaxed">
+                    For Candidates: view assigned viva examinations, verify identity locally, submit spoken answers, and inspect evaluation feedback.
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-sm font-medium text-ink group-hover:text-brand transition-colors">
+                Student Login
+                <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+              </span>
+            </Link>
+          </div>
         </div>
-      </div>
+      </main>
     </div>
   );
 };

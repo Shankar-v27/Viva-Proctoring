@@ -31,6 +31,8 @@ func ResolveReasonCode(
 		if reason, blocked := infeasiblePaths[config.PathCloudAPI]; blocked {
 			low := strings.ToLower(reason)
 			switch {
+			case strings.Contains(low, "strict offline"):
+				return "STRICT_OFFLINE_LOCAL_ONLY"
 			case strings.Contains(low, "quota"):
 				return "CLOUD_QUOTA_EXHAUSTED"
 			case strings.Contains(low, "offline"):
@@ -43,12 +45,12 @@ func ResolveReasonCode(
 		}
 		return "LOCAL_MODEL_SELECTED"
 	}
-	if privacyRestricted {
-		return "PRIVACY_POLICY_LOCAL_ONLY"
-	}
 	if _, heavyRejected := infeasiblePaths[config.PathHigherCapabilityLocal]; heavyRejected &&
 		selectedPath == config.PathLightweightLocal {
 		return "RESOURCE_PRESSURE_ADAPTATION"
+	}
+	if privacyRestricted {
+		return "PRIVACY_POLICY_LOCAL_ONLY"
 	}
 	return "LOCAL_OPTIMAL_SCORE"
 }
@@ -162,6 +164,13 @@ func GenerateReasoning(
 
 	if privacyRestricted {
 		parts = append(parts, "External cloud execution is strictly prohibited by privacy policy for student/proctoring workloads")
+	}
+
+	if bd, ok := scores[selectedPath]; ok && bd.AdaptiveInfluenced {
+		parts = append(parts, fmt.Sprintf(
+			"Adaptive profile (%s, n=%d) influenced scoring: predicted latency %.1fms (baseline %.1fms, reliability %.1f%%)",
+			bd.AdaptiveMaturity, bd.AdaptiveSampleCount, bd.PredictedLatencyMs, baseLatencyMs, bd.ReliabilityFactor*100.0,
+		))
 	}
 
 	keys := make([]string, 0, len(infeasiblePaths))

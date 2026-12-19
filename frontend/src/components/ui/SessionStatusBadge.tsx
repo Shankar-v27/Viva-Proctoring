@@ -6,30 +6,30 @@ export const SessionStatusBadge: React.FC<{ status?: SessionStatus | string | nu
   switch (status) {
     case 'ACTIVE':
       return (
-        <Badge variant="emerald">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+        <Badge variant="success">
+          <span className="h-1.5 w-1.5 rounded-full bg-state-success animate-pulse" />
           ACTIVE
         </Badge>
       );
     case 'CREATED':
-      return <Badge variant="blue">CREATED</Badge>;
+      return <Badge variant="neutral">CREATED</Badge>;
     case 'COMPLETED':
-      return <Badge variant="violet">COMPLETED</Badge>;
+      return <Badge variant="brand">COMPLETED</Badge>;
     case 'CANCELLED':
-      return <Badge variant="rose">CANCELLED</Badge>;
+      return <Badge variant="critical">CANCELLED</Badge>;
     default:
-      return <Badge>{status || 'UNKNOWN'}</Badge>;
+      return <Badge variant="default">{status || 'UNKNOWN'}</Badge>;
   }
 };
 
 export const SeverityBadge: React.FC<{ severity?: EventSeverity | string | null }> = ({ severity }) => {
   switch (severity) {
     case 'CRITICAL':
-      return <Badge variant="rose">CRITICAL</Badge>;
+      return <Badge variant="critical">CRITICAL</Badge>;
     case 'WARNING':
-      return <Badge variant="amber">WARNING</Badge>;
+      return <Badge variant="warning">WARNING</Badge>;
     case 'INFO':
     default:
-      return <Badge variant="cyan">INFO</Badge>;
+      return <Badge variant="neutral">INFO</Badge>;
   }
 };

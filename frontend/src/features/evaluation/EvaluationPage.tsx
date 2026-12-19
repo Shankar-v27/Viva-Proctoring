@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+﻿import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import { ChevronDown, ChevronUp, Info, MessageSquarePlus, Sparkles } from 'lucide-react';
@@ -106,11 +106,11 @@ export const EvaluationPage: React.FC = () => {
       </div>
 
       {/* Explicit Academic vs Automated Indicator Notice */}
-      <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 px-4 py-3 flex items-start gap-2.5 text-xs">
-        <Info className="w-4 h-4 text-violet-300 shrink-0 mt-0.5" />
+      <div className="rounded-xl border border-brand-border bg-brand-soft/60 px-4 py-3 flex items-start gap-2.5 text-xs">
+        <Info className="w-4 h-4 text-brand shrink-0 mt-0.5" />
         <p className="text-muted">
           <strong className="text-ink">Automated AI Indicator Notice:</strong> Semantic scores are computed locally via{' '}
-          <code className="font-mono text-cyan-300">sentence-transformers</code> cosine similarity against reference answers and are{' '}
+          <code className="font-mono text-brand">sentence-transformers</code> cosine similarity against reference answers and are{' '}
           <strong className="text-ink">not</strong> equivalent to final human academic grading. Final evaluation rests with the human examiner.
         </p>
       </div>
@@ -173,7 +173,7 @@ export const EvaluationPage: React.FC = () => {
                             type="button"
                             onClick={() => followupMut.mutate(q.questionId)}
                             disabled={followupMut.isPending}
-                            className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:underline"
+                            className="inline-flex items-center gap-1 text-[11px] text-brand hover:underline"
                           >
                             <MessageSquarePlus className="w-3 h-3" />
                             Follow-Up

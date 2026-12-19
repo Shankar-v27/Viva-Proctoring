@@ -32,7 +32,8 @@ class Settings(BaseSettings):
 
     # Hardware & Offline constraints
     device_preference: str = Field(default="auto", validation_alias="AI_DEVICE")
-    offline_mode: bool = Field(default=False, validation_alias="OFFLINE_MODE")
+    offline_mode: bool = Field(default=True, validation_alias="OFFLINE_MODE")
+    max_workers: int = Field(default=2, validation_alias="AI_MAX_WORKERS")
 
     # File upload limits
     max_image_size_mb: int = Field(default=10, validation_alias="MAX_IMAGE_SIZE_MB")

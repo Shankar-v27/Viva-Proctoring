@@ -21,14 +21,23 @@ public class GoRouterClientImpl implements GoRouterClient {
     private static final Logger log = LoggerFactory.getLogger(GoRouterClientImpl.class);
 
     private final RestClient restClient;
+    private final RestClient feedbackClient;
     private final String baseUrl;
+    private final String internalToken;
 
+    public GoRouterClientImpl(String baseUrl, int connectTimeout, int readTimeout) {
+        this(baseUrl, connectTimeout, readTimeout, "");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public GoRouterClientImpl(
             @Value("${app.go-router.url:http://localhost:8082}") String baseUrl,
             @Value("${app.go-router.connect-timeout-ms:5000}") int connectTimeout,
-            @Value("${app.go-router.read-timeout-ms:15000}") int readTimeout
+            @Value("${app.go-router.read-timeout-ms:25000}") int readTimeout,
+            @Value("${app.go-router.internal-token:}") String internalToken
     ) {
         this.baseUrl = baseUrl;
+        this.internalToken = internalToken != null ? internalToken : "";
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(Duration.ofMillis(connectTimeout));
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeout));
@@ -36,6 +45,14 @@ public class GoRouterClientImpl implements GoRouterClient {
         this.restClient = RestClient.builder()
                 .baseUrl(baseUrl)
                 .requestFactory(requestFactory)
+                .build();
+
+        SimpleClientHttpRequestFactory fbFactory = new SimpleClientHttpRequestFactory();
+        fbFactory.setConnectTimeout(Duration.ofMillis(1500));
+        fbFactory.setReadTimeout(Duration.ofMillis(2500));
+        this.feedbackClient = RestClient.builder()
+                .baseUrl(baseUrl)
+                .requestFactory(fbFactory)
                 .build();
     }
 
@@ -175,6 +192,93 @@ public class GoRouterClientImpl implements GoRouterClient {
                     .toBodilessEntity();
         } catch (RestClientException ex) {
             log.error("Failed to clear Go cache: {}", ex.getMessage());
+        }
+    }
+
+    @Override
+    public void sendExecutionFeedback(GoExecutionFeedbackRequest feedback) {
+        if (feedback == null) return;
+        try {
+            RestClient.RequestBodySpec spec = feedbackClient.post()
+                    .uri("/execution-feedback")
+                    .contentType(MediaType.APPLICATION_JSON);
+            if (!internalToken.isEmpty()) {
+                spec.header("X-Internal-Token", internalToken);
+            }
+            spec.body(feedback).retrieve().toBodilessEntity();
+        } catch (RestClientException ex) {
+            log.debug("Best-effort execution feedback failed for reqId={}: {}", feedback.getRequestId(), ex.getMessage());
+        }
+    }
+
+    @Override
+    public GoAdmissionAcquireResponse acquireAdmission(GoAdmissionAcquireRequest request) {
+        try {
+            RestClient.RequestBodySpec spec = restClient.post()
+                    .uri("/admission/acquire")
+                    .contentType(MediaType.APPLICATION_JSON);
+            if (!internalToken.isEmpty()) {
+                spec.header("X-Internal-Token", internalToken);
+            }
+            return spec.body(request)
+                    .exchange((req, res) -> {
+                        GoAdmissionAcquireResponse parsed = res.bodyTo(GoAdmissionAcquireResponse.class);
+                        if (parsed == null) {
+                            parsed = new GoAdmissionAcquireResponse();
+                            parsed.setStatus(res.getStatusCode().is2xxSuccessful() ? "ADMITTED" : "REJECTED");
+                            parsed.setDecision(res.getStatusCode().is2xxSuccessful() ? "ADMIT_NOW" : "REJECT");
+                            parsed.setReason("Scheduler returned status " + res.getStatusCode().value());
+                        }
+                        return parsed;
+                    });
+        } catch (RestClientException ex) {
+            log.error("Failed to acquire admission lease from Go scheduler: {}", ex.getMessage());
+            throw new GoRouterUnavailableException("Go fair scheduler is unavailable: " + ex.getMessage(), ex);
+        }
+    }
+
+    @Override
+    public void releaseAdmission(GoAdmissionReleaseRequest request) {
+        if (request == null || request.getLeaseId() == null || request.getLeaseId().isBlank()) {
+            return;
+        }
+        try {
+            RestClient.RequestBodySpec spec = feedbackClient.post()
+                    .uri("/admission/release")
+                    .contentType(MediaType.APPLICATION_JSON);
+            if (!internalToken.isEmpty()) {
+                spec.header("X-Internal-Token", internalToken);
+            }
+            spec.body(request).retrieve().toBodilessEntity();
+        } catch (RestClientException ex) {
+            log.warn("Best-effort lease release failed for leaseId={} (TTL reaper will reclaim): {}",
+                    request.getLeaseId(), ex.getMessage());
+        }
+    }
+
+    @Override
+    public Map<String, Object> getAdaptiveProfiles() {
+        try {
+            return restClient.get()
+                    .uri("/adaptive/profiles")
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<Map<String, Object>>() {});
+        } catch (RestClientException ex) {
+            log.error("Failed to fetch adaptive profiles from Go router: {}", ex.getMessage());
+            throw new GoRouterUnavailableException("Go routing service is unavailable: " + ex.getMessage(), ex);
+        }
+    }
+
+    @Override
+    public Map<String, Object> getAdmissionStatus() {
+        try {
+            return restClient.get()
+                    .uri("/admission/status")
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<Map<String, Object>>() {});
+        } catch (RestClientException ex) {
+            log.error("Failed to fetch admission status from Go router: {}", ex.getMessage());
+            throw new GoRouterUnavailableException("Go routing service is unavailable: " + ex.getMessage(), ex);
         }
     }
 }

@@ -10,6 +10,7 @@ from starlette.datastructures import UploadFile
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import InvalidRequestError
+from app.core.executor import run_bounded
 from app.core.logging import get_logger, log_inference
 from app.core.model_registry import get_model_registry
 from app.models.requests import SpeechTranscriptionRequest
@@ -88,7 +89,8 @@ async def transcribe_speech(
         )
 
     try:
-        result = service.transcribe(
+        result = await run_bounded(
+            service.transcribe,
             audio_bytes=audio_bytes,
             extension=ext,
             language=language,

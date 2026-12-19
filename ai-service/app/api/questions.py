@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from app.core.executor import run_bounded
 from app.services.ollama_service import get_ollama_client
 from app.services.question_gen_service import get_question_gen_service
 
@@ -42,7 +43,8 @@ async def ollama_status() -> Dict[str, Any]:
 
 @router.post("/generate")
 async def generate_questions_local(payload: LocalQuestionGenRequest) -> Dict[str, Any]:
-    return get_question_gen_service().generate(
+    return await run_bounded(
+        get_question_gen_service().generate,
         subject=payload.subject,
         topic=payload.topic,
         difficulty=payload.difficulty,
