@@ -139,7 +139,8 @@ export const MonitoringPage: React.FC = () => {
         ev.eventType === 'MULTIPLE_FACE' ||
         ev.eventType === 'UNAUTHORIZED_OBJECT' ||
         ev.eventType === 'IDENTITY_FAILED' ||
-        ev.eventType === 'TAB_SWITCH'
+        ev.eventType === 'TAB_SWITCH' ||
+        ev.eventType === 'FULLSCREEN_EXIT'
     );
   }, [proctoringQuery.data]);
 

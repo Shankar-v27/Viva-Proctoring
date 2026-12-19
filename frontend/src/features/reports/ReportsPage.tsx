@@ -64,6 +64,7 @@ export const ReportsPage: React.FC = () => {
         ev.eventType === 'MULTIPLE_FACE' ||
         ev.eventType === 'UNAUTHORIZED_OBJECT' ||
         ev.eventType === 'TAB_SWITCH' ||
+        ev.eventType === 'FULLSCREEN_EXIT' ||
         ev.eventType === 'FACE_ABSENT' ||
         ev.eventType === 'IDENTITY_FAILED'
     );
@@ -88,7 +89,7 @@ export const ReportsPage: React.FC = () => {
       faceAbsentCount: countOf('FACE_ABSENT'),
       multiFaceCount: countOf('MULTIPLE_FACE'),
       objectCount: countOf('UNAUTHORIZED_OBJECT'),
-      tabSwitchCount: countOf('TAB_SWITCH'),
+      tabSwitchCount: countOf('TAB_SWITCH') + countOf('FULLSCREEN_EXIT'),
       verdict,
     };
   }, [report?.vivaResults.proctoringEvents]);
@@ -373,7 +374,7 @@ export const ReportsPage: React.FC = () => {
                 <p className="font-mono font-semibold text-ink">{proctoringSummary.objectCount}</p>
               </div>
               <div className="rounded-lg border border-border bg-elevated/60 p-2.5">
-                <p className="text-[11px] text-muted">Tab / Focus Switches</p>
+                <p className="text-[11px] text-muted">Tab / Fullscreen Exits</p>
                 <p className="font-mono font-semibold text-ink">{proctoringSummary.tabSwitchCount}</p>
               </div>
             </div>

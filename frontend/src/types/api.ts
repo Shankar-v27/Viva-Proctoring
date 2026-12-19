@@ -153,6 +153,7 @@ export type ProctoringEventType =
   | 'MULTIPLE_FACE'
   | 'UNAUTHORIZED_OBJECT'
   | 'TAB_SWITCH'
+  | 'FULLSCREEN_EXIT'
   | 'NORMAL';
 
 export type EventSeverity = 'INFO' | 'WARNING' | 'CRITICAL';

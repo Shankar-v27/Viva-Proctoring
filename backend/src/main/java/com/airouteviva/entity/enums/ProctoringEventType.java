@@ -7,5 +7,6 @@ public enum ProctoringEventType {
     MULTIPLE_FACE,
     UNAUTHORIZED_OBJECT,
     TAB_SWITCH,
+    FULLSCREEN_EXIT,
     NORMAL
 }

@@ -118,6 +118,7 @@ export const LiveExamPage: React.FC = () => {
   // Temporal confirmation & cooldown refs for continuous monitoring
   const monitorBusyRef = useRef(false);
   const clipCaptureBusyRef = useRef(false);
+  const latestFrameBlobRef = useRef<Blob | null>(null);
   const tickCountRef = useRef(0);
   const absenceStartRef = useRef<number | null>(null);
   const multiFaceStreakRef = useRef(0);
@@ -331,8 +332,12 @@ export const LiveExamPage: React.FC = () => {
       ctx.drawImage(video, 0, 0, w, h);
       canvas.toBlob(
         (blob) => {
-          if (blob) resolve({ blob, width: w, height: h });
-          else reject(new Error('Failed to encode JPEG frame'));
+          if (blob) {
+            latestFrameBlobRef.current = blob;
+            resolve({ blob, width: w, height: h });
+          } else {
+            reject(new Error('Failed to encode JPEG frame'));
+          }
         },
         'image/jpeg',
         0.88
@@ -446,6 +451,50 @@ export const LiveExamPage: React.FC = () => {
     }
   }, [syncAlertBanner]);
 
+  const captureAndAttachClip = useCallback(
+    async (eventId: string) => {
+      if (clipCaptureBusyRef.current || typeof MediaRecorder === 'undefined') return;
+      const vTrack = streamRef.current?.getVideoTracks()[0];
+      if (!vTrack || vTrack.readyState !== 'live') return;
+      clipCaptureBusyRef.current = true;
+      try {
+        const clipStream = new MediaStream([vTrack]);
+        const candidates = ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+        const mimeType = candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+        const rec = mimeType ? new MediaRecorder(clipStream, { mimeType }) : new MediaRecorder(clipStream);
+        const chunks: Blob[] = [];
+        rec.ondataavailable = (ev) => {
+          if (ev.data.size > 0) chunks.push(ev.data);
+        };
+        const clipBlob = await new Promise<Blob | null>((resolve) => {
+          const stopTimer = window.setTimeout(() => {
+            if (rec.state !== 'inactive') rec.stop();
+          }, 2500);
+          rec.onstop = () => {
+            window.clearTimeout(stopTimer);
+            const outType = rec.mimeType || mimeType || 'video/webm';
+            resolve(chunks.length > 0 ? new Blob(chunks, { type: outType }) : null);
+          };
+          rec.onerror = () => {
+            window.clearTimeout(stopTimer);
+            resolve(null);
+          };
+          rec.start(500);
+        });
+        if (clipBlob && clipBlob.size > 0) {
+          const ext = clipBlob.type.toLowerCase().includes('mp4') ? 'mp4' : 'webm';
+          await attachIncidentVideoClip(eventId, clipBlob, `incident-${eventId}.${ext}`);
+          queryClient.invalidateQueries({ queryKey: ['proctoring', sessionId] });
+        }
+      } catch {
+        // Non-fatal: instant JPEG evidence is already persisted
+      } finally {
+        clipCaptureBusyRef.current = false;
+      }
+    },
+    [queryClient, sessionId]
+  );
+
   const runContinuousTickRef = useRef<(() => Promise<void>) | undefined>(undefined);
   runContinuousTickRef.current = async () => {
     if (monitorBusyRef.current) return;
@@ -475,47 +524,6 @@ export const LiveExamPage: React.FC = () => {
       const faceCount = va.facesDetected ?? va.faceCount ?? 0;
       const detectedObjs = va.detectedObjects ?? [];
       const unauthorizedObjs = detectedObjs.filter((o) => o && o.toLowerCase() !== 'person');
-
-      const captureAndAttachClip = async (eventId: string) => {
-        if (clipCaptureBusyRef.current || typeof MediaRecorder === 'undefined') return;
-        const vTrack = streamRef.current?.getVideoTracks()[0];
-        if (!vTrack || vTrack.readyState !== 'live') return;
-        clipCaptureBusyRef.current = true;
-        try {
-          const clipStream = new MediaStream([vTrack]);
-          const candidates = ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
-          const mimeType = candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-          const rec = mimeType ? new MediaRecorder(clipStream, { mimeType }) : new MediaRecorder(clipStream);
-          const chunks: Blob[] = [];
-          rec.ondataavailable = (ev) => {
-            if (ev.data.size > 0) chunks.push(ev.data);
-          };
-          const clipBlob = await new Promise<Blob | null>((resolve) => {
-            const stopTimer = window.setTimeout(() => {
-              if (rec.state !== 'inactive') rec.stop();
-            }, 2500);
-            rec.onstop = () => {
-              window.clearTimeout(stopTimer);
-              const outType = rec.mimeType || mimeType || 'video/webm';
-              resolve(chunks.length > 0 ? new Blob(chunks, { type: outType }) : null);
-            };
-            rec.onerror = () => {
-              window.clearTimeout(stopTimer);
-              resolve(null);
-            };
-            rec.start(500);
-          });
-          if (clipBlob && clipBlob.size > 0) {
-            const ext = clipBlob.type.toLowerCase().includes('mp4') ? 'mp4' : 'webm';
-            await attachIncidentVideoClip(eventId, clipBlob, `incident-${eventId}.${ext}`);
-            queryClient.invalidateQueries({ queryKey: ['proctoring', sessionId] });
-          }
-        } catch {
-          // Non-fatal: instant JPEG evidence is already persisted
-        } finally {
-          clipCaptureBusyRef.current = false;
-        }
-      };
 
       const persistConfirmedIncident = async (
         incidentType: ProctoringEventType,
@@ -639,56 +647,81 @@ export const LiveExamPage: React.FC = () => {
     const verifiedAndActive = Boolean(sessionId && proctoringOn && identityVerified && sessionQuery.data?.status === 'ACTIVE');
     if (!verifiedAndActive) return;
 
-    const triggerFocusViolation = async (studentMsg: string, mgmtDesc: string) => {
+    const triggerFocusViolation = async (
+      violationType: 'TAB_SWITCH' | 'FULLSCREEN_EXIT',
+      popupTitle: string,
+      studentMsg: string,
+      mgmtDesc: string
+    ) => {
       setFocusLockActive(true);
-      activeAlertsRef.current.focus = 'Tab / Focus Violation';
+      activeAlertsRef.current.focus = popupTitle;
       syncAlertBanner();
       setStudentPopup({
-        kind: 'TAB_SWITCH',
-        title: 'Examination Window Left',
+        kind: violationType,
+        title: popupTitle,
         message: studentMsg,
         requiresLockAction: true,
       });
 
       const now = Date.now();
-      const lastAt = lastIncidentAtRef.current['TAB_SWITCH'] ?? 0;
+      const lastAt = lastIncidentAtRef.current[violationType] ?? 0;
       if (now - lastAt < 5000) return;
-      lastIncidentAtRef.current['TAB_SWITCH'] = now;
+      lastIncidentAtRef.current[violationType] = now;
+
+      let snapBlob: Blob | null = null;
+      if (camPerm === 'granted') {
+        try {
+          const { blob } = await captureFrameWithDims();
+          snapBlob = blob;
+        } catch {
+          snapBlob = latestFrameBlobRef.current;
+        }
+      } else {
+        snapBlob = latestFrameBlobRef.current;
+      }
 
       try {
-        if (camPerm === 'granted') {
-          const { blob } = await captureFrameWithDims();
-          await analyzeProctoringImage({
+        if (snapBlob) {
+          const created = await analyzeProctoringImage({
             sessionId,
-            eventType: 'TAB_SWITCH',
-            image: blob,
-            filename: `tab-switch-${now}.jpg`,
+            eventType: violationType,
+            image: snapBlob,
+            filename: `${violationType.toLowerCase()}-${now}.jpg`,
             severity: 'WARNING',
             description: mgmtDesc,
             persistNormal: true,
             recordIncident: true,
           });
+          queryClient.invalidateQueries({ queryKey: ['proctoring', sessionId] });
+          if (created.eventId) {
+            void captureAndAttachClip(created.eventId);
+          }
         } else {
           await recordProctoringEvent({
             sessionId,
-            eventType: 'TAB_SWITCH',
+            eventType: violationType,
             severity: 'WARNING',
             description: mgmtDesc,
           });
+          queryClient.invalidateQueries({ queryKey: ['proctoring', sessionId] });
         }
       } catch {
         await recordProctoringEvent({
           sessionId,
-          eventType: 'TAB_SWITCH',
+          eventType: violationType,
           severity: 'WARNING',
           description: mgmtDesc,
-        }).catch(() => undefined);
+        })
+          .then(() => queryClient.invalidateQueries({ queryKey: ['proctoring', sessionId] }))
+          .catch(() => undefined);
       }
     };
 
     const onVisibilityChange = () => {
       if (document.hidden) {
         void triggerFocusViolation(
+          'TAB_SWITCH',
+          'Examination Window Left',
           'Browser tab switching is not allowed during the Viva. Return to Fullscreen Exam Mode to continue.',
           'Browser tab switch detected during active Viva'
         );
@@ -697,6 +730,8 @@ export const LiveExamPage: React.FC = () => {
 
     const onWindowBlur = () => {
       void triggerFocusViolation(
+        'TAB_SWITCH',
+        'Examination Window Left',
         'Focus left the examination window. Return to Fullscreen Exam Mode to continue.',
         'Window focus loss detected during active Viva'
       );
@@ -707,6 +742,8 @@ export const LiveExamPage: React.FC = () => {
       setIsFullscreen(fsActive);
       if (!fsActive) {
         void triggerFocusViolation(
+          'FULLSCREEN_EXIT',
+          'Fullscreen Mode Exited',
           'Fullscreen mode was exited. Re-enter Fullscreen Exam Mode to continue.',
           'Fullscreen mode exited during active Viva'
         );
@@ -733,7 +770,7 @@ export const LiveExamPage: React.FC = () => {
       document.removeEventListener('fullscreenchange', onFullscreenChange);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [sessionId, sessionQuery.data?.proctoringRequired, sessionQuery.data?.status, identityVerified, camPerm, captureFrameWithDims, syncAlertBanner]);
+  }, [sessionId, sessionQuery.data?.proctoringRequired, sessionQuery.data?.status, identityVerified, camPerm, captureFrameWithDims, captureAndAttachClip, queryClient, syncAlertBanner]);
 
   // Broadcast live camera/mic status and question progress to Management Monitoring Console
   useEffect(() => {
