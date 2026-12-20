@@ -226,3 +226,70 @@ AI-ROUTE VIVA now includes:
 3. **Strict Offline Guard by Default** (`STRICT_OFFLINE_MODE=true` across Go, Spring Boot, and Python `OFFLINE_MODE=true`).
 
 See [docs/AIFEC_ARCHITECTURE.md](docs/AIFEC_ARCHITECTURE.md) for the updated Mermaid architecture diagram, math, API contracts, configuration variables, benchmark methodology, and reproducible results (`go run ./cmd/benchmark`).
+
+---
+
+## 7. One-Command Docker Deployment (Strict Offline, <= 8 GB RAM)
+
+### Prerequisites
+- Docker Desktop (Windows/macOS) or Docker Engine + Compose v2 (Linux) with at least **8 GB system RAM**.
+- Pre-cached local AI weights present under `./ai-service/models/` (already included in the workspace: ~491 MB total for YuNet, SFace, YOLOX, Faster-Whisper `tiny.en`/`base.en`, and `all-MiniLM-L6-v2`/`L12-v2`).
+- **Build-time vs Runtime note:** The *first-time* `docker compose up --build` downloads Docker base images and packages (Maven, npm, pip CPU-only PyTorch, Alpine/Debian libs). Once built and cached locally, **runtime operation is strictly offline** (`STRICT_OFFLINE_MODE=true`, `OFFLINE_MODE=true`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `HF_DATASETS_OFFLINE=1`).
+
+### Start the Complete Stack
+```powershell
+docker compose up --build
+```
+Optional local Ollama profile (adds `+2048 MB` limit; connects via `http://ollama:11434`):
+```powershell
+docker compose --profile ollama up --build
+```
+
+### Browser Access URL
+- **Frontend Portal (React/Nginx):** `http://localhost:5173`
+  - Management Login: `http://localhost:5173/management/login`
+  - Student Login: `http://localhost:5173/student/login`
+- **Direct Service Health Endpoints:**
+  - Spring Boot API: `http://localhost:8080/api/health`
+  - Go AI Router (AIFEC): `http://localhost:8082/health`
+  - Python AI Service: `http://localhost:8001/health`
+
+### Core Container Memory & CPU Budget (<= 8 GB Lab Target)
+
+| Service | Container Limit | CPU Limit | Healthcheck | Startup Dependency |
+|---|---:|---:|---|---|
+| `postgres` | `512 MB` | `1.0` | `pg_isready` | — |
+| `go-router` | `256 MB` | `1.0` | `GET /health` | — |
+| `python-ai` | `3072 MB` | `2.0` | `GET /health` | — |
+| `spring-boot` | `1536 MB` *(JVM max 70% ≈ 1075 MB)* | `1.5` | `GET /api/health` | `postgres`, `go-router`, `python-ai` **healthy** |
+| `frontend` | `128 MB` | `0.5` | `GET /nginx-health` | `spring-boot`, `python-ai` **healthy** |
+| **Core Stack Total** | **5,504 MB (~5.38 GB)** | **6.0** | — | Leaves **2,688 MB (~2.62 GB)** for Host OS + Docker Engine |
+| `ollama` *(optional)* | `2048 MB` | `2.0` | `ollama list` | Enabled only with `--profile ollama` |
+
+### Environment & Host Port Configuration
+Copy `.env.example` to `.env` if you need to override host ports (for example, when host PostgreSQL or Apache already occupies `5432` or `8080`) or set `INTERNAL_SERVICE_TOKEN` / `JWT_SECRET`:
+```powershell
+Copy-Item .env.example .env
+# Example overrides in .env if host binds 5432 or 8080:
+# POSTGRES_HOST_PORT=5433
+# BACKEND_HOST_PORT=8085
+```
+Internal container-to-container URLs always stay on Docker service names (`postgres:5432`, `go-router:8082`, `python-ai:8001`, `spring-boot:8080`).
+
+### Persistent Storage
+- `postgres_data` (named volume) → PostgreSQL database persistence across restarts.
+- `router_data` (named volume) → Go Router `/app/data/adaptive_profiles.json` persistence (writable by non-root `appuser`).
+- `./data/evidence` (bind mount) → Spring Boot evidence snapshots/clips, uploaded question-bank PDFs, and **shared `enrolled_faces/`** directory (also mounted into `python-ai:/app/evidence/enrolled_faces`).
+- `./ai-service/models` (read-only bind mount `:ro`) → Local AI weights protected against accidental runtime writes/downloads.
+
+### Shutdown (Preserves All Data)
+```powershell
+docker compose down
+```
+*(Never pass `-v` unless you intentionally want to wipe PostgreSQL and adaptive profile volumes.)*
+
+### Troubleshooting
+- **Host port already allocated (`5432` or `8080`):** Set `POSTGRES_HOST_PORT=5433` and/or `BACKEND_HOST_PORT=8085` in `.env` and re-run `docker compose up --build`.
+- **Native Linux permission denied on `./data/evidence`:** Both `spring-boot` and `python-ai` run as non-root `UID 1000 / GID 1000`. Run `mkdir -p data/evidence/enrolled_faces data/evidence/question_bank_pdfs && sudo chown -R 1000:1000 data`.
+- **Hugging Face symlink error after mounting Windows models into Linux:** Run `python scripts/materialize_models.py` locally to replace relative symlinks with copied blob files (zero internet downloads).
+- **Validate Compose config without starting containers:** `docker compose config --quiet`.

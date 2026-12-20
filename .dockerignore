@@ -1,0 +1,29 @@
+# Version control
+.git
+.gitignore
+
+# Frontend dependencies and build artifacts (not needed for Go Router build)
+frontend
+frontend/node_modules
+frontend/dist
+
+# Backend build output and sources (not needed for Go Router build)
+backend
+
+# Python AI service and large local models (not needed for Go Router build)
+ai-service
+ai-service/models
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+
+# Runtime data, evidence, local binaries, docs, and env secrets
+data
+docs
+scripts
+test
+*.exe
+*.log
+.env
+.env.*
+!.env.example

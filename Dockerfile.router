@@ -11,12 +11,21 @@ RUN CGO_ENABLED=0 GOOS=linux go build -o /ai-router ./cmd/router
 FROM alpine:3.20
 WORKDIR /app
 
-RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+RUN addgroup -g 1000 -S appgroup \
+    && adduser -u 1000 -S appuser -G appgroup \
+    && mkdir -p /app/data \
+    && chown -R appuser:appgroup /app
+
+COPY --from=build --chown=appuser:appgroup /ai-router /app/ai-router
+
 USER appuser
 
-COPY --from=build /ai-router /app/ai-router
+ENV SERVER_PORT=8082 \
+    STRICT_OFFLINE_MODE=true \
+    ADAPTIVE_PROFILE_PATH=/app/data/adaptive_profiles.json \
+    PYTHON_AI_URL=http://python-ai:8001 \
+    MANAGED_RAM_BUDGET_MB=8192
 
-ENV SERVER_PORT=8082
 EXPOSE 8082
 
 ENTRYPOINT ["/app/ai-router"]

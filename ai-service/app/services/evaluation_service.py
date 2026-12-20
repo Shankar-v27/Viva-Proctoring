@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import os
 import time
 from pathlib import Path
@@ -71,13 +72,17 @@ class EvaluationService:
             if self.settings.offline_mode:
                 os.environ["HF_HUB_OFFLINE"] = "1"
                 os.environ["TRANSFORMERS_OFFLINE"] = "1"
+                os.environ["HF_DATASETS_OFFLINE"] = "1"
+
+            init_kwargs: dict[str, Any] = {
+                "device": self.device,
+                "cache_folder": str(cache_dir),
+            }
+            if "local_files_only" in inspect.signature(SentenceTransformer.__init__).parameters:
+                init_kwargs["local_files_only"] = self.settings.offline_mode
 
             try:
-                return SentenceTransformer(
-                    model_name,
-                    device=self.device,
-                    cache_folder=str(cache_dir),
-                )
+                return SentenceTransformer(model_name, **init_kwargs)
             except Exception as exc:
                 raise ModelUnavailableError(
                     f"Required local evaluation model '{model_name}' is unavailable: {exc}"

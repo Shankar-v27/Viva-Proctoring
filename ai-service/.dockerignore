@@ -1,0 +1,20 @@
+# Local AI model weights are bind-mounted read-only at runtime (~491 MB)
+models
+
+# Python caches and virtual environments
+__pycache__
+*.py[cod]
+*$py.class
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.venv
+venv
+env
+
+# Tests and local artifacts
+tests
+*.log
+.env
+.env.*
+.git

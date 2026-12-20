@@ -1,79 +1,120 @@
+# AI-ROUTE VIVA — Strict Offline Local Docker Compose Deployment
+# Target: <= 8 GB RAM college lab PC (CPU-only supported; GPU optional)
+# Core stack memory limit total: 5,504 MB (~5.38 GB), leaving ~2.62 GB for Host OS + Docker Engine.
+#
+# Startup:  docker compose up --build
+# Shutdown: docker compose down          (preserves all persistent volumes and ./data/evidence)
+
 services:
   postgres:
     image: postgres:16-alpine
     container_name: viva-postgres
+    restart: unless-stopped
     environment:
-      POSTGRES_DB: viva_proctoring
+      POSTGRES_DB: ${DB_NAME:-viva_proctoring}
       POSTGRES_USER: ${DB_USERNAME:-viva_app}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    mem_limit: 512m
+    cpus: 1.0
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-viva_app} -d viva_proctoring"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-viva_app} -d ${DB_NAME:-viva_proctoring}"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 10s
 
   go-router:
     build:
       context: .
       dockerfile: Dockerfile.router
     container_name: viva-go-router
+    restart: unless-stopped
     environment:
       SERVER_PORT: 8082
       SPRING_BOOT_URL: http://spring-boot:8080
+      PYTHON_AI_URL: http://python-ai:8001
       MOCK_EXECUTION: "false"
-      QUOTA_LIMIT: ${GO_QUOTA_LIMIT:-50}
+      STRICT_OFFLINE_MODE: "true"
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      ADAPTIVE_PROFILE_PATH: /app/data/adaptive_profiles.json
+      MANAGED_RAM_BUDGET_MB: "8192"
+      SAFETY_RESERVE_RAM_MB: ${SAFETY_RESERVE_RAM_MB:-2688}
+      SCHEDULER_MAX_CONCURRENCY: ${SCHEDULER_MAX_CONCURRENCY:-2}
+      SCHEDULER_MAX_PER_SESSION: ${SCHEDULER_MAX_PER_SESSION:-1}
+      SCHEDULER_MAX_QUEUE_DEPTH: ${SCHEDULER_MAX_QUEUE_DEPTH:-64}
+      SIMULATED_QUOTA_LIMIT: ${GO_QUOTA_LIMIT:-50}
     ports:
-      - "8082:8082"
+      - "${ROUTER_HOST_PORT:-8082}:8082"
+    volumes:
+      - router_data:/app/data
+    mem_limit: 256m
+    cpus: 1.0
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/health || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/health >/dev/null 2>&1 || exit 1"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 6
+      start_period: 5s
 
   python-ai:
     build:
       context: ./ai-service
       dockerfile: Dockerfile
     container_name: viva-python-ai
+    restart: unless-stopped
     environment:
       HOST: 0.0.0.0
       PORT: 8001
-      AI_DEVICE: ${AI_DEVICE:-cpu}
-      OFFLINE_MODE: ${OFFLINE_MODE:-false}
+      AI_DEVICE: cpu
+      OFFLINE_MODE: "true"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      HF_DATASETS_OFFLINE: "1"
+      AI_MAX_WORKERS: ${AI_MAX_WORKERS:-2}
       OMP_NUM_THREADS: "1"
       MKL_NUM_THREADS: "1"
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      ENROLLED_FACES_DIR: /app/evidence/enrolled_faces
+      OLLAMA_ENABLED: ${OLLAMA_ENABLED:-false}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
     ports:
-      - "8001:8001"
+      - "${PYTHON_AI_HOST_PORT:-8001}:8001"
     volumes:
-      - ./ai-service/models:/app/models
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      # Local pre-downloaded weights mounted read-only (zero runtime downloads)
+      - ./ai-service/models:/app/models:ro
+      # Shared enrolled student faces directory with Spring Boot (no path mismatch)
+      - ./data/evidence/enrolled_faces:/app/evidence/enrolled_faces
+    mem_limit: 3072m
+    cpus: 2.0
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8001/health')\" || exit 1"]
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')\" >/dev/null 2>&1 || exit 1"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 6
+      start_period: 15s
 
   spring-boot:
     build:
       context: ./backend
       dockerfile: Dockerfile
     container_name: viva-control-plane
-    ports:
-      - "8080:8080"
+    restart: unless-stopped
     environment:
-      DB_URL: jdbc:postgresql://postgres:5432/viva_proctoring
+      SERVER_PORT: 8080
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-viva_proctoring}
       DB_USERNAME: ${DB_USERNAME:-viva_app}
       DB_PASSWORD: ${DB_PASSWORD:-postgres}
       JWT_SECRET: ${JWT_SECRET:-ai-route-viva-local-dev-jwt-secret-key-change-in-production-32bytes}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000}
       GO_ROUTER_URL: http://go-router:8082
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-}
+      STRICT_OFFLINE_MODE: "true"
+      SCHEDULER_ENABLED: "true"
+      ADAPTIVE_FEEDBACK_ENABLED: "true"
       AI_VISION_URL: http://python-ai:8001/vision
       AI_SPEECH_URL: http://python-ai:8001/speech
       AI_EVALUATION_URL: http://python-ai:8001/answer
@@ -82,42 +123,71 @@ services:
       AI_DOCUMENTS_URL: http://python-ai:8001/documents
       AI_QUESTIONS_URL: http://python-ai:8001/questions
       PYTHON_STUB_ENABLED: "false"
-      CLOUD_LLM_PROVIDER: ${CLOUD_LLM_PROVIDER:-auto}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.0-flash}
-      GROQ_API_KEY: ${GROQ_API_KEY:-}
-      GROQ_MODEL: ${GROQ_MODEL:-llama-3.1-8b-instant}
       EVIDENCE_STORAGE_PATH: /app/data/evidence
+      JAVA_OPTS: ${JAVA_OPTS:--XX:+UseContainerSupport -XX:MaxRAMPercentage=70.0 -XX:InitialRAMPercentage=30.0}
+    ports:
+      - "${BACKEND_HOST_PORT:-8080}:8080"
     volumes:
+      # Preserves existing enrolled_faces, question_bank_pdfs, and session evidence
       - ./data/evidence:/app/data/evidence
+    mem_limit: 1536m
+    cpus: 1.5
     depends_on:
       postgres:
         condition: service_healthy
       go-router:
-        condition: service_started
+        condition: service_healthy
       python-ai:
-        condition: service_started
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/health >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 45s
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
     container_name: viva-frontend
+    restart: unless-stopped
     ports:
-      - "5173:80"
+      - "${FRONTEND_HOST_PORT:-5173}:80"
+    mem_limit: 128m
+    cpus: 0.5
     depends_on:
-      - spring-boot
-      - python-ai
+      spring-boot:
+        condition: service_healthy
+      python-ai:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/nginx-health >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
 
+  # Optional local LLM service (only starts with: docker compose --profile ollama up --build)
   ollama:
     image: ollama/ollama:latest
     profiles: ["ollama"]
     container_name: viva-ollama
+    restart: unless-stopped
     ports:
-      - "11434:11434"
+      - "${OLLAMA_HOST_PORT:-11434}:11434"
     volumes:
       - ollama_data:/root/.ollama
+    mem_limit: 2048m
+    cpus: 2.0
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
 
 volumes:
   postgres_data:
+  router_data:
   ollama_data:

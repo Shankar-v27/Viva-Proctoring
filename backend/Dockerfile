@@ -10,12 +10,20 @@ RUN mvn clean package -DskipTests
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
 
-RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+RUN addgroup -g 1000 -S appgroup \
+    && adduser -u 1000 -S appuser -G appgroup \
+    && mkdir -p /app/data/evidence/enrolled_faces /app/data/evidence/question_bank_pdfs \
+    && chown -R appuser:appgroup /app
+
+COPY --from=build --chown=appuser:appgroup /app/target/viva-control-plane-*.jar /app/app.jar
+
 USER appuser
 
-COPY --from=build /app/target/viva-control-plane-*.jar app.jar
+ENV SERVER_PORT=8080 \
+    STRICT_OFFLINE_MODE=true \
+    EVIDENCE_STORAGE_PATH=/app/data/evidence \
+    JAVA_OPTS="-XX:+UseContainerSupport -XX:MaxRAMPercentage=70.0 -XX:InitialRAMPercentage=30.0"
 
-ENV PORT=8080
 EXPOSE 8080
 
-ENTRYPOINT ["java", "-jar", "app.jar"]
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]
