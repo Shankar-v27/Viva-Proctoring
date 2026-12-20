@@ -16,7 +16,7 @@ from app.core.exceptions import InvalidRequestError, ModelUnavailableError
 from app.core.model_registry import ModelRegistry
 from app.models.responses import VisionAnalysisResponse
 from app.utils.image import find_enrolled_face_image
-
+ 
 
 # Standard 80 COCO class names (Apache-2.0 YOLOX / ONNX COCO models)
 COCO_CLASSES: Tuple[str, ...] = (
